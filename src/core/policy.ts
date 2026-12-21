@@ -3,7 +3,7 @@ import { CONTROL_DT } from './rules.ts';
 import { Rng } from './rng.ts';
 
 /** Observation values every robot has, whatever its body; two more follow per motor. See Arena.observe. */
-export const BASE_OBS = 24;
+export const BASE_OBS = 28;
 export const HIDDEN = 16;
 
 /** A trained controller: small network weights plus the motors they belong to. Plain JSON. */
@@ -13,13 +13,36 @@ const obsSize = (m: number) => BASE_OBS + 2 * m;
 /** Layout: input->hidden, hidden->output, input->output (direct), then one gait-clock parameter. */
 export const paramCount = (m: number) => obsSize(m) * HIDDEN + HIDDEN * m + obsSize(m) * m + 1;
 
-export function newBrain(motors: Motor[], seed: number): Brain {
+/** Positions in the observation vector that instincts are wired to (see Arena.observe). */
+const OBS = { one: 0, left: 12, sin: 21, cos: 22, sinAhead: 24, sinLeft: 25, cosAhead: 26, cosLeft: 27 };
+
+/** What a joint does before any training: legs step in diagonal pairs and steer by stride, spines ripple and curl. */
+function instinctWeights(id: string): [number, number][] {
+  const keys = id.split('.'), joint = keys.pop()!, slot = keys.at(-1)!;
+  const behind = /^(back|bl|br)$/.test(keys[0]) ? -1 : 1;
+  if (joint === 'bend') return [[OBS.left, .5 * behind]];
+  if (joint === 'arch') { const p = -1.6 * keys.length * behind; return [[OBS.sin, .6 * Math.cos(p)], [OBS.cos, .6 * Math.sin(p)]]; }
+  const right = /^(fr|br|right)$/.test(slot), pair = /^(fl|br|front|right)$/.test(slot) ? 1 : -1;
+  if (joint === 'swing') { const s = .8 * pair * (right ? 1 : -1); return [[OBS.sinAhead, s], [OBS.sinLeft, right ? s : -s]]; }
+  if (joint === 'lift') return [[OBS.one, .3], [OBS.cos, .5 * pair]];
+  return [];
+}
+
+/**
+ * An untrained brain. Legs and spines start with a clumsy walk (`instinct`), because discovering one from
+ * nothing takes far longer than improving it (scripts/gait-test.ts). Training is free to reshape it.
+ */
+export function newBrain(motors: Motor[], seed: number, instinct = true): Brain {
   const m = motors.length, rng = new Rng(seed), theta = new Array<number>(paramCount(m)).fill(0);
   for (let i = 0; i < obsSize(m) * HIDDEN; i++) theta[i] = rng.normal() * 0.3;
+  if (instinct) motors.forEach((x, a) => {
+    const row = obsSize(m) * HIDDEN + HIDDEN * m + a * obsSize(m);
+    for (const [i, w] of instinctWeights(x.id)) theta[row + i] = w;
+  });
   return { motors: motors.map(x => x.id), theta, version: 0, generations: 0 };
 }
 
-/** Moves a brain onto an edited body: weights of motors that still exist are kept, new motors start neutral. */
+/** Moves a brain onto an edited body: weights of motors that still exist are kept, new motors start untrained. */
 export function adaptBrain(b: Brain, motors: Motor[], seed: number): Brain {
   const ids = motors.map(m => m.id);
   if (ids.length === b.motors.length && ids.every((x, i) => x === b.motors[i])) return b;

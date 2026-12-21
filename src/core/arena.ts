@@ -129,6 +129,8 @@ export class Arena {
     out[k++] = rvx; out[k++] = rvy; out[k++] = o ? o.up : 1;
     out[k++] = cx; out[k++] = cy; out[k++] = Math.max(0, 1 - 4 * (this.radius() - Math.hypot(b.x, b.y)));
     out[k++] = Math.sin(p.phase); out[k++] = Math.cos(p.phase); out[k++] = Math.sin(2 * p.phase);
+    // Stride times direction: lets a brain steer by lengthening strides on one side.
+    for (const s of [Math.sin(p.phase), Math.cos(p.phase)]) { out[k++] = s * rx / dist; out[k++] = s * ry / dist; }
     if (k !== BASE_OBS) throw new Error('observation layout mismatch');
     for (let m = 0; m < b.motors.length; m++) {
       const servo = b.motors[m].kind === 'servo';

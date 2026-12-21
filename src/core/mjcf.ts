@@ -31,7 +31,7 @@ export function slotPose(n: PartNode, s: SlotName): { pos: [number, number, numb
   }
 }
 const SEG_GAP = 0.015;
-const GRIP = 'friction="1.1 .01 .001"', SLICK = 'friction=".05 .005 .0001"', BODY = 'friction=".3 .005 .0001"';
+const GRIP = 'friction="1.1 .01 .001"', BELLY = 'friction=".9 .01 .001"', SLICK = 'friction=".05 .005 .0001"', BODY = 'friction=".3 .005 .0001"';
 
 /**
  * Builds one robot. `side` decides names and collision bits: a robot's parts never collide with each other, only with
@@ -45,7 +45,7 @@ export function robotXml(d: Design, side: 'a' | 'b'): RobotXml {
   const servo = (path: string, name: string, lo: number, hi: number, torque: number, kp: number) => {
     const joint = `${side}|${path}|${name}`;
     motors.push({ id: `${path}.${name}`, joint, kind: 'servo', lo, hi });
-    acts.push(`<position name="${joint}" joint="${joint}" kp="${kp}" kv="${f(kp * .04)}" forcerange="${-torque} ${torque}"/>`);
+    acts.push(`<position name="${joint}" joint="${joint}" kp="${kp}" kv="${f(kp * .02)}" forcerange="${-torque} ${torque}"/>`);
     return joint;
   };
   const spin = (path: string, name: string, speed: number, torque: number) => {
@@ -64,9 +64,9 @@ export function robotXml(d: Design, side: 'a' | 'b'): RobotXml {
       case 'segment': {
         const h = blockHalf(n), x = h[0] + SEG_GAP;
         const yaw = n.axis === 'yaw', R = yaw ? 50 : 60;
-        const j = servo(path, 'bend', -R * deg, R * deg, pick(n, [2.5, 3.5, 5]), pick(n, [14, 20, 28]));
+        const j = servo(path, yaw ? 'bend' : 'arch', -R * deg, R * deg, pick(n, [2.5, 3.5, 5]), pick(n, [14, 20, 28]));
         return `<joint name="${j}" axis="${yaw ? '0 0 1' : '0 -1 0'}" range="${-R} ${R}" armature=".004" damping=".05"/>`
-          + g('body', `type="box" size="${f(...h)}" pos="${f(x, 0, 0)}" mass="${pick(n, [.2, .3, .45])}" ${BODY}`) + kids(n, path);
+          + g('body', `type="box" size="${f(...h)}" pos="${f(x, 0, 0)}" mass="${pick(n, [.2, .3, .45])}" ${BELLY}`) + kids(n, path);
       }
       case 'wheel': {
         const r = pick(n, [.04, .055, .072]), w = .016;

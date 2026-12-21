@@ -1,0 +1,113 @@
+import type { Design } from '../../core/design.ts';
+import { loadPhysics } from '../../core/physics.ts';
+import { START_ELO } from '../../core/elo.ts';
+import { type RobotRecord, store } from '../../store/index.ts';
+import { cleanName, exportRobot, importRobot, NAME_MAX } from '../../store/transfer.ts';
+import { ask, fill, h, message, toast } from '../dom.ts';
+import { problems } from '../robot-info.ts';
+import { go, type Screen } from '../screen.ts';
+import { banner } from '../widgets.ts';
+
+const CORE_ONLY: Design = { root: { type: 'core', size: 'm' } };
+const nameField = (value: string) => h('label', { class: 'field' }, 'Name', h('input', { name: 'name', value, maxlength: NAME_MAX, required: true, autocomplete: 'off', autofocus: true }));
+const readName = (f: HTMLFormElement) => cleanName(String(new FormData(f).get('name') ?? ''));
+const needName = (f: HTMLFormElement) => (readName(f) ? null : 'Give the robot a name.');
+
+export async function garageScreen(): Promise<Screen> {
+  const mj = await loadPhysics();
+  let all: RobotRecord[] = [];
+  const mine = h('div', { class: 'banners' }), house = h('div', { class: 'banners' });
+  const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, 'aria-label': 'Robot file', onchange: () => void load() });
+
+  async function refresh() {
+    all = await store.robots();
+    const own = all.filter(r => r.owner === 'me');
+    fill(mine, own.length ? own.map(ownCard) : h('div', { class: 'empty' },
+      h('h3', {}, 'No robots yet'), h('p', {}, 'Copy a house robot to start fighting right away, or build your own from a bare core.'),
+      h('button', { type: 'button', class: 'btn main', onclick: () => void create() }, 'Build your first robot')));
+    fill(house, all.filter(r => r.owner === 'house').map(r => banner(r, {
+      body: [h('p', { class: 'blurb' }, r.blurb), h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'btn', onclick: () => void create(r.id), 'aria-label': `Copy ${r.name}` }, 'Copy'),
+        h('a', { class: 'btn', href: `#/arena//${r.id}`, 'aria-label': `Challenge ${r.name}` }, 'Challenge'))],
+    })));
+  }
+
+  function ownCard(r: RobotRecord): HTMLElement {
+    const bad = problems(mj, r.design), id = `more-${r.id}`;
+    const item = (label: string, fn: () => unknown, cls = '') => h('button', { type: 'button', class: cls, onclick: () => { menu.hidePopover(); void fn(); } }, label);
+    const menu = h('div', { id, popover: 'auto', class: 'menu' }, item('Rename', () => rename(r)), item('Duplicate', () => duplicate(r)), item('Export', () => save(r)), item('Delete', () => remove(r), 'danger'));
+    const more = h('button', { type: 'button', class: 'btn', popovertarget: id, 'aria-label': `More for ${r.name}` }, 'More');
+    menu.addEventListener('toggle', e => {
+      if ((e as ToggleEvent).newState !== 'open') return;
+      const b = more.getBoundingClientRect(), m = menu.getBoundingClientRect();
+      menu.style.left = `${Math.max(8, Math.min(innerWidth - m.width - 8, b.right - m.width))}px`;
+      menu.style.top = `${b.bottom + m.height + 8 > innerHeight ? b.top - m.height - 6 : b.bottom + 6}px`;
+      menu.querySelector('button')?.focus();
+    });
+    const link = (page: string, label: string, cls = '') => h('a', { class: `btn ${cls}`, href: `#/${page}/${r.id}`, 'aria-label': `${label} ${r.name}` }, label);
+    return banner(r, {
+      note: bad.length ? `Can't fight yet: ${bad[0]}` : r.brain ? null : 'Needs training before it can fight.',
+      body: [h('div', { class: 'row' }, link('build', 'Build', bad.length ? 'main' : ''), link('train', 'Train', !bad.length && !r.brain ? 'main' : ''), link('arena', 'Fight', !bad.length && r.brain ? 'main' : ''), more), menu],
+    });
+  }
+
+  async function create(from = '') {
+    const houses = all.filter(r => r.owner === 'house');
+    const pick = h('select', { name: 'from' }, h('option', { value: '' }, 'A bare core'), houses.map(r => h('option', { value: r.id, selected: r.id === from }, `A copy of ${r.name}`)));
+    const keep = h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'keep', checked: true }), 'Keep its training');
+    const name = nameField('');
+    const sync = () => { keep.hidden = !houses.find(r => r.id === pick.value)?.brain; };
+    pick.addEventListener('change', sync); sync();
+    let form!: FormData;
+    const v = await ask('New robot', [name, h('label', { class: 'field' }, 'Start from', pick), keep],
+      [{ value: '', label: 'Cancel' }, { value: 'ok', label: 'Create robot', kind: 'main' }], f => { form = new FormData(f); return needName(f); });
+    if (v !== 'ok') return;
+    const src = houses.find(r => r.id === form.get('from'));
+    const r = await store.create({ name: cleanName(String(form.get('name'))), design: src?.design ?? CORE_ONLY, brain: src && form.has('keep') ? src.brain : null });
+    go(`#/build/${r.id}`);
+  }
+  async function rename(r: RobotRecord) {
+    let name = '';
+    if (await ask(`Rename ${r.name}`, nameField(r.name), [{ value: '', label: 'Cancel' }, { value: 'ok', label: 'Rename', kind: 'main' }], f => { name = readName(f); return needName(f); }) !== 'ok') return;
+    await store.update(r.id, { name });
+    await refresh();
+  }
+  async function duplicate(r: RobotRecord) {
+    const copy = await store.create({ name: `${cleanName(r.name).slice(0, NAME_MAX - 5)} copy`, design: r.design, brain: r.brain });
+    await refresh();
+    toast(`${copy.name} is in your garage, starting at Elo ${START_ELO}.`);
+  }
+  function save(r: RobotRecord) {
+    const url = URL.createObjectURL(new Blob([exportRobot(r)], { type: 'application/json' }));
+    h('a', { href: url, download: `${r.name.replace(/[^\p{L}\p{N}]+/gu, '-').toLowerCase() || 'robot'}.json` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+  async function remove(r: RobotRecord) {
+    const v = await ask(`Delete ${r.name}?`, h('p', {}, 'Its design, training and Elo will be gone. Export it first if you may want it back.'), [{ value: '', label: 'Keep it' }, { value: 'ok', label: 'Delete', kind: 'danger' }]);
+    if (v !== 'ok') return;
+    await store.remove(r.id);
+    await refresh();
+    toast(`Deleted ${r.name}.`);
+  }
+  async function load() {
+    const f = file.files?.[0];
+    if (!f) return;
+    try {
+      if (f.size > 5e6) throw new Error('This file is too big to be a robot.');
+      const r = await store.create(importRobot(await f.text()));
+      await refresh();
+      toast(`Imported ${r.name}.`);
+    } catch (e) { toast(`Could not import ${f.name}. ${message(e)}`, true); }
+    file.value = '';
+  }
+
+  await refresh();
+  return {
+    title: 'Garage', nav: 'garage',
+    el: h('div', { class: 'page garage' },
+      h('div', { class: 'page-head' }, h('h1', {}, 'Your stable'), h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Import'), file,
+        h('button', { type: 'button', class: 'btn main', onclick: () => void create() }, 'New robot'))),
+      mine, h('div', { class: 'page-head second' }, h('h2', {}, 'House robots'), h('p', {}, 'Copy one as a starting point, or challenge it.')), house),
+  };
+}

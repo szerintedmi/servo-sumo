@@ -28,9 +28,9 @@ const cost = (s: number, m: number, l: number) => ({ s, m, l });
 
 export const PARTS: Record<PartType, PartInfo> = {
   core: { label: 'Core', blurb: 'Brain and battery. If it leaves the ring, you lose.', cost: cost(10, 16, 24), motors: 0, slots: ['front', 'back', 'top', 'fl', 'fr', 'bl', 'br'] },
-  segment: { label: 'Spine segment', blurb: 'Body block on a servo joint. Chain them for snakes and long bodies.', cost: cost(10, 13, 17), motors: 1, slots: ['front', 'left', 'right', 'top'] },
-  wheel: { label: 'Wheel', blurb: 'Motorised. Small is slow and strong, large is fast.', cost: cost(11, 13, 16), motors: 1, slots: [], fits: ['fl', 'fr', 'bl', 'br', 'left', 'right'] },
-  leg: { label: 'Leg', blurb: 'Two servos: swing and lift. Grippy foot.', cost: cost(10, 13, 16), motors: 2, slots: [], fits: ['fl', 'fr', 'bl', 'br', 'left', 'right', 'front', 'back'] },
+  segment: { label: 'Spine segment', blurb: 'Body block on a servo joint. Grippy belly. Chain them for snakes and long bodies.', cost: cost(8, 11, 15), motors: 1, slots: ['front', 'left', 'right', 'top'] },
+  wheel: { label: 'Wheel', blurb: 'Motorised. Small is slow and strong, large is fast.', cost: cost(12, 15, 19), motors: 1, slots: [], fits: ['fl', 'fr', 'bl', 'br', 'left', 'right'] },
+  leg: { label: 'Leg', blurb: 'Two servos: swing and lift. Grippy foot.', cost: cost(8, 11, 14), motors: 2, slots: [], fits: ['fl', 'fr', 'bl', 'br', 'left', 'right', 'front', 'back'] },
   flipper: { label: 'Flipper', blurb: 'Strong servo paddle that swings up and down.', cost: cost(12, 16, 20), motors: 1, slots: [] },
   spinner: { label: 'Spinner', blurb: 'Spinning bar. Knocks things sideways, including you.', cost: cost(12, 17, 22), motors: 1, slots: [] },
   wedge: { label: 'Wedge', blurb: 'Hinged ramp that drops to the floor and gets under opponents.', cost: cost(6, 9, 12), motors: 0, slots: [], fits: ['front', 'back', 'left', 'right'] },
@@ -91,9 +91,10 @@ export function designStats(d: Design): { cost: number; motors: number; parts: n
 export function validateDesign(d: Design, rules: Rules = RULES): string[] {
   const errs: string[] = [];
   const check = (n: PartNode, slot: SlotName | null, depth: number) => {
-    const info = PARTS[n?.type];
+    // hasOwn: imported JSON may name inherited properties such as "constructor".
+    const info = Object.hasOwn(PARTS, n?.type) ? PARTS[n.type] : null;
     if (!info) { errs.push(`Unknown part "${String(n?.type)}".`); return; }
-    if (!(n.size in info.cost)) errs.push(`${info.label} has an unknown size.`);
+    if (!Object.hasOwn(info.cost, n.size)) errs.push(`${info.label} has an unknown size.`);
     if (slot === null ? n.type !== 'core' : !canFit(n.type, slot)) errs.push(`${info.label} can't go in the ${slot ?? 'root'} slot.`);
     if (depth > 8) { errs.push('Parts are chained too deep.'); return; }
     for (const [s, c] of Object.entries(n.slots ?? {})) {

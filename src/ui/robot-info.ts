@@ -1,0 +1,69 @@
+import { Arena } from '../core/arena.ts';
+import { type Design, type PartNode, type Size, type SlotName, validateDesign } from '../core/design.ts';
+import { HOUSE } from '../core/house.ts';
+import type { Fighter } from '../core/match.ts';
+import { robotXml } from '../core/mjcf.ts';
+import type { Mujoco } from '../core/physics.ts';
+import { adaptBrain, type Brain, newBrain } from '../core/policy.ts';
+import { RULES } from '../core/rules.ts';
+import type { MatchRecord, RobotRecord } from '../store/index.ts';
+
+export const SIZE_NAME: Record<Size, string> = { s: 'Small', m: 'Medium', l: 'Large' };
+const SLOT: Record<SlotName, string> = { front: 'Front', back: 'Back', top: 'Top', fl: 'Front left', fr: 'Front right', bl: 'Back left', br: 'Back right', left: 'Left', right: 'Right' };
+/** A segment's own front is the far end of the chain, wherever that chain points. */
+export const slotName = (s: SlotName, parent: PartNode) => (parent.type === 'segment' && s === 'front' ? 'End' : SLOT[s]);
+
+/** Nobori banner colours. A robot keeps the same one everywhere. */
+export const PAINT = ['#cf3a29', '#2f5fb3', '#247a56', '#7d479b', '#b4600c', '#bb3a74'];
+export function paintOf(id: string): number {
+  const h = HOUSE.findIndex(x => x.id === id);
+  if (h >= 0) return (h * 5 + 1) % PAINT.length;
+  let x = 7; for (const c of id) x = (x * 31 + c.charCodeAt(0)) >>> 0;
+  return x % PAINT.length;
+}
+/** Two different colours for two robots in one ring. */
+export function paintPair(a: string, b: string): [string, string] {
+  const i = paintOf(a), j = paintOf(b);
+  return [PAINT[i], PAINT[i === j ? (j + 1) % PAINT.length : j]];
+}
+
+const masses = new Map<string, number>();
+function massOf(mj: Mujoco, d: Design): number {
+  const key = JSON.stringify(d);
+  let m = masses.get(key);
+  if (m === undefined) {
+    const a = new Arena(mj, d, { kind: 'none' });
+    m = a.mass(); a.dispose(); masses.set(key, m);
+  }
+  return m;
+}
+export const kg = (m: number) => `${m.toFixed(2)} kg`;
+export function massProblem(m: number): string | null { return m > RULES.maxMass ? `Weighs ${kg(m)}, the limit is ${kg(RULES.maxMass)}.` : null; }
+/** Every reason a robot may not fight or train. Empty means it's legal. */
+export function problems(mj: Mujoco, d: Design): string[] {
+  const errs = validateDesign(d), heavy = massProblem(massOf(mj, d));
+  return heavy ? [...errs, heavy] : errs;
+}
+
+export const motorsOf = (d: Design) => robotXml(d, 'a').motors;
+export function fittedBrain(d: Design, b: Brain | null): Brain { return b ? adaptBrain(b, motorsOf(d), 1) : newBrain(motorsOf(d), 1); }
+export const fighter = (r: Pick<RobotRecord, 'design' | 'brain'>): Fighter => ({ design: r.design, brain: fittedBrain(r.design, r.brain) });
+
+export const elo = (n: number) => String(Math.round(n));
+export const record = (r: { wins: number; losses: number; draws: number }) => `${r.wins} won, ${r.losses} lost, ${r.draws} drawn`;
+export const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0] >>> 1;
+
+export function resultText(m: Pick<MatchRecord, 'winner' | 'reason' | 'time'>, names: [string, string]): string {
+  const t = `${m.time.toFixed(1)} seconds`;
+  if (m.reason === 'glitch') return 'The physics broke, so this fight does not count.';
+  if (m.winner === null) return m.reason === 'time' ? 'Time ran out with both robots still in the ring.' : 'Both robots left the ring together.';
+  return m.reason === 'time' ? `Time ran out and ${names[m.winner]} was nearer the centre.` : `${names[1 - m.winner]} left the ring after ${t}.`;
+}
+
+/** The rules as the player should know them, always in step with RULES. */
+export function rulesText(): string {
+  const r = RULES, s = [`The first robot to leave the ring loses.`];
+  if (r.shrinkStart !== null) s.push(`After ${r.shrinkStart} seconds the ring starts to shrink.`);
+  s.push(r.onTimeout === 'centre' ? `After ${r.timeLimit} seconds, the robot nearer the centre wins.` : `After ${r.timeLimit} seconds it is a draw.`);
+  return s.join(' ');
+}

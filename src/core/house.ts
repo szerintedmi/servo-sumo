@@ -13,7 +13,7 @@ export const HOUSE: { id: string; name: string; blurb: string; design: Design }[
   { id: 'crab', name: 'Crab', blurb: 'Four legs, wide stance.', design: d('m', { ...four(p('leg', 'm')), top: p('weight', 'm') }) },
   { id: 'spider', name: 'Spider', blurb: 'Six small legs.', design: d('m', { ...four(p('leg', 's')), front: p('leg', 's'), back: p('leg', 's') }) },
   { id: 'tosser', name: 'Tosser', blurb: 'Drives in low and flips.', design: d('m', { fl: p('wheel', 'm'), fr: p('wheel', 'm'), bl: p('wheel', 'm'), br: p('wheel', 'm'), front: p('flipper', 'l') }) },
-  { id: 'whirly', name: 'Whirly', blurb: 'A spinning bar with wheels attached.', design: d('m', { fl: p('wheel', 'm'), fr: p('wheel', 'm'), bl: p('wheel', 'm'), br: p('wheel', 'm'), front: p('spinner', 'l') }) },
+  { id: 'whirly', name: 'Whirly', blurb: 'A spinning bar with wheels attached.', design: d('m', { fl: p('wheel', 'm'), fr: p('wheel', 'm'), bl: p('wheel', 'm'), br: p('wheel', 'm'), front: p('spinner', 'm') }) },
   { id: 'noodle', name: 'Noodle', blurb: 'A snake. Hard to push out all at once.', design: d('s', { front: p('segment', 's', { front: p('segment', 's', { front: p('segment', 's', undefined, 'pitch') }, 'yaw') }, 'pitch'), back: p('segment', 's', { front: p('segment', 's', { front: p('segment', 's', undefined, 'pitch') }, 'yaw') }, 'pitch'), top: p('weight', 's') }) },
   { id: 'centaur', name: 'Centaur', blurb: 'Legs in front, wheels behind.', design: d('m', { fl: p('leg', 'm'), fr: p('leg', 'm'), bl: p('wheel', 'm'), br: p('wheel', 'm'), front: p('wedge', 's') }) },
   { id: 'bulldog', name: 'Bulldog', blurb: 'Two strong front legs and a flipper.', design: d('m', { fl: p('leg', 'l'), fr: p('leg', 'l'), bl: p('skid', 'l'), br: p('skid', 'l'), front: p('flipper', 'm') }) },

@@ -1,0 +1,159 @@
+import { readFile } from 'node:fs/promises';
+import { expect, type Page, test } from '@playwright/test';
+import { validateDesign } from '../../src/core/design.ts';
+import { START_ELO } from '../../src/core/elo.ts';
+import { HOUSE } from '../../src/core/house.ts';
+import { robotXml } from '../../src/core/mjcf.ts';
+import { newBrain } from '../../src/core/policy.ts';
+import { Rng } from '../../src/core/rng.ts';
+
+/** Stand-in house brains that twitch at random, so these tests don't depend on how the real ones were last trained. */
+const houseBrains = JSON.stringify({ robots: Object.fromEntries(HOUSE.map((h, i) => {
+  const b = newBrain(robotXml(h.design, 'a').motors, i), rng = new Rng(i);
+  return [h.id, { brain: { ...b, theta: b.theta.map(x => x + .2 * rng.normal()), generations: 50 }, elo: START_ELO }];
+})) });
+
+const problems: string[] = [];
+test.beforeEach(async ({ page }) => {
+  problems.length = 0;
+  page.on('pageerror', e => problems.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') problems.push(m.text()); });
+  await page.addInitScript(() => localStorage.setItem('servo-sumo-effort', 'quiet'));
+  await page.route('**/house-brains.json', r => r.fulfill({ contentType: 'application/json', body: houseBrains }));
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'House robots' })).toBeVisible();
+});
+test.afterEach(() => { expect(problems).toEqual([]); });
+
+const card = (page: Page, name: string) => page.locator('.banner').filter({ has: page.getByRole('heading', { name, exact: true }) });
+const elo = async (page: Page, name: string) => Number(await card(page, name).locator('.elo').textContent());
+
+async function create(page: Page, name: string, from: string) {
+  await page.getByRole('button', { name: 'New robot' }).click();
+  await page.getByLabel('Name').fill(name);
+  await page.getByLabel('Start from').selectOption(from);
+  await page.getByLabel('Name').press('Enter');
+  await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
+}
+const toGarage = async (page: Page) => { await page.getByRole('link', { name: 'Garage' }).click(); await expect(page.getByRole('heading', { name: 'Your stable' })).toBeVisible(); };
+
+test('build, train, fight, and find everything again after a reload', async ({ page }) => {
+  await create(page, 'Tester', 'dozer');
+  await page.locator('[data-path="fl"]').click();
+  await page.getByRole('radio', { name: /Medium/ }).check();
+  await expect(page.locator('[data-path="fr"]')).toContainText('Medium');
+  await page.locator('[data-path="back"]').click();
+  await page.locator('[data-part="plate"]').click();
+  await page.getByRole('button', { name: 'Save robot' }).click();
+  await expect(page.getByText(/Saved Tester/)).toBeVisible();
+
+  await page.getByRole('link', { name: 'Train', exact: true }).click();
+  const rounds = page.getByTestId('rounds');
+  await expect(rounds).toBeVisible();
+  const before = Number(await rounds.textContent());
+  await page.getByRole('radio', { name: /^Move/ }).check();
+  await page.getByRole('button', { name: 'Start training' }).click();
+  await expect.poll(async () => Number(await rounds.textContent()), { timeout: 120_000 }).toBeGreaterThanOrEqual(before + 2);
+  await page.getByRole('button', { name: 'Stop training' }).click();
+  await page.getByRole('button', { name: 'Save training' }).click();
+  await expect(page.getByText(/^Saved\. Tester has trained/)).toBeVisible();
+  const after = Number(await rounds.textContent());
+
+  await page.getByRole('link', { name: 'Fight', exact: true }).click();
+  await page.getByRole('button', { name: 'Start the fight' }).click();
+  await page.getByRole('button', { name: 'Skip to the result' }).click();
+  await expect(page.locator('.result h2')).toHaveText(/wins|draw/);
+  await expect(page.locator('.elo-change dd')).toHaveCount(2);
+
+  await page.getByRole('link', { name: 'Leaderboard' }).click();
+  await expect(page.locator('.history li')).toHaveCount(1);
+  await expect(page.locator('.history li')).toContainText('Tester');
+  await expect(page.locator('.history li')).toContainText('Ranked');
+
+  await page.reload();
+  await expect(page.locator('.history li')).toHaveCount(1);
+  await toGarage(page);
+  await expect(card(page, 'Tester')).toContainText(`${after} rounds`);
+  await expect(card(page, 'Tester').locator('.facts')).toContainText(/1-0-0|0-1-0|0-0-1/);
+  await page.getByRole('link', { name: 'Build Tester' }).click();
+  await expect(page.locator('[data-path="back"]')).toContainText('Plate');
+});
+
+test('leaving a ranked fight still counts it, once', async ({ page }) => {
+  await create(page, 'Runaway', 'crab');
+  await page.getByRole('link', { name: 'Fight', exact: true }).click();
+  const rival = HOUSE.find(h => h.id !== 'crab' && !validateDesign(h.design).length)!;
+  await page.getByTestId('foe').selectOption(rival.id);
+  await page.getByRole('button', { name: 'Start the fight' }).click();
+  await expect(page.locator('.clock')).toBeVisible();
+  await toGarage(page);
+  await expect(card(page, 'Runaway').locator('.facts')).toContainText(/1-0-0|0-1-0|0-0-1/);
+  const total = await elo(page, 'Runaway') + await elo(page, rival.name);
+  await page.reload();
+  expect(await elo(page, 'Runaway') + await elo(page, rival.name)).toBe(total);
+  await page.getByRole('link', { name: 'Leaderboard' }).click();
+  await expect(page.locator('.history li')).toHaveCount(1);
+});
+
+test('friendly fights leave ratings alone', async ({ page }) => {
+  await create(page, 'Pal', 'zippy');
+  await page.getByRole('link', { name: 'Fight', exact: true }).click();
+  await page.getByRole('radio', { name: 'Friendly' }).check();
+  await page.getByRole('button', { name: 'Start the fight' }).click();
+  await page.getByRole('button', { name: 'Skip to the result' }).click();
+  await expect(page.locator('.result h2')).toBeVisible();
+  await expect(page.locator('.elo-change')).toHaveCount(0);
+  await toGarage(page);
+  await expect(card(page, 'Pal').locator('.facts')).toContainText('0-0-0');
+  expect(await elo(page, 'Pal')).toBe(START_ELO);
+});
+
+test('export and import, and refuse damaged files', async ({ page }) => {
+  await create(page, 'Traveller', 'spider');
+  await toGarage(page);
+  await page.getByRole('button', { name: 'More for Traveller' }).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export' }).click();
+  const text = await readFile(await (await download).path(), 'utf8'), robot = JSON.parse(text);
+  expect(robot.brain.theta.length).toBeGreaterThan(100);
+
+  await page.getByRole('button', { name: 'More for Traveller' }).click();
+  await page.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(card(page, 'Traveller')).toHaveCount(0);
+
+  const load = (body: string) => page.getByLabel('Robot file').setInputFiles({ name: 'robot.json', mimeType: 'application/json', buffer: Buffer.from(body) });
+  await load(text);
+  await expect(card(page, 'Traveller')).toHaveCount(1);
+  await expect(card(page, 'Traveller')).toContainText(`${robot.brain.generations} rounds`);
+
+  const broken: [unknown, RegExp][] = [
+    [{ ...robot, brain: { ...robot.brain, theta: robot.brain.theta.slice(1) } }, /wrong length/],
+    [{ ...robot, brain: { ...robot.brain, theta: robot.brain.theta.map((x: number, i: number) => (i ? x : null)) } }, /invalid numbers/],
+    [{ ...robot, design: { root: { type: 'core', size: 'm', slots: { front: { type: 'constructor', size: 'm' } } } } }, /does not know/],
+    [{ ...robot, design: { root: { type: 'core', size: 'm', slots: { front: { type: 'wheel', size: 'm' } } } } }, /can't go in/],
+    ['nonsense', /not a robot file/],
+  ];
+  for (const [bad, why] of broken) {
+    await load(typeof bad === 'string' ? bad : JSON.stringify(bad));
+    await expect(page.getByRole('alert').filter({ hasText: why })).toBeVisible();
+  }
+  await expect(card(page, 'Traveller')).toHaveCount(1);
+});
+
+test('an over-budget robot can be kept but not trained or fought', async ({ page }) => {
+  await create(page, 'Greedy', '');
+  await expect(page.locator('.verdict')).toContainText('Needs at least one motor');
+  const fit = async (slot: string, part: string) => {
+    await page.locator(`[data-path="${slot}"]`).click();
+    await page.locator(`[data-part="${part}"]`).click();
+    await page.getByRole('radio', { name: /Large/ }).check();
+  };
+  await fit('fl', 'leg'); await fit('bl', 'leg'); await fit('front', 'spinner'); await fit('back', 'flipper'); await fit('top', 'spinner');
+  await expect(page.locator('.verdict')).toContainText('budget is');
+  await page.getByRole('link', { name: 'Train', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Fix the robot before training it' })).toBeVisible();
+  await page.getByRole('link', { name: 'Fight', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Start the fight' })).toBeDisabled();
+});

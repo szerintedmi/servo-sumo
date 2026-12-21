@@ -1,0 +1,117 @@
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { Arena, type Opponent } from '../src/core/arena.ts';
+import type { Design } from '../src/core/design.ts';
+import { HOUSE } from '../src/core/house.ts';
+import { type Fighter, Match } from '../src/core/match.ts';
+import { robotXml } from '../src/core/mjcf.ts';
+import { loadPhysics, type Mujoco } from '../src/core/physics.ts';
+import { newBrain, paramCount, Policy } from '../src/core/policy.ts';
+import { Rng } from '../src/core/rng.ts';
+import { CONTROL_DT, type Rules, SIMPLE_RULES } from '../src/core/rules.ts';
+
+let mj: Mujoco;
+const open: { dispose(): void }[] = [];
+beforeAll(async () => { mj = await loadPhysics(); });
+afterEach(() => { open.splice(0).forEach(x => x.dispose()); });
+
+const design = (id: string) => HOUSE.find(h => h.id === id)!.design;
+const rules = (over: Partial<Rules> = {}): Rules => ({ ...SIMPLE_RULES, ...over });
+function arena(a: Design, b: Opponent, r = rules()) {
+  const x = new Arena(mj, a, b, r);
+  open.push(x);
+  return x;
+}
+const pair = (r = rules(), id = 'dozer') => arena(design(id), { kind: 'robot', design: design(id) }, r);
+/** Moves a robot on the floor plane, keeping its height and heading. */
+function place(a: Arena, side: 'a' | 'b', x: number, y: number) {
+  const at = a.model.jnt_qposadr[mj.mj_name2id(a.model, 3, `${side}|root`)];
+  a.data.qpos[at] = x;
+  a.data.qpos[at + 1] = y;
+}
+function finish(a: Arena) {
+  for (let i = 0; i < 2000 && !a.outcome; i++) a.step(null, null);
+  return a.outcome!;
+}
+/** A brain with all weights random, so the robot actually moves. */
+function fighter(id: string, seed: number): Fighter {
+  const motors = robotXml(design(id), 'a').motors, rng = new Rng(seed);
+  return { design: design(id), brain: { ...newBrain(motors, seed), theta: Array.from({ length: paramCount(motors.length) }, () => rng.normal() * 0.5) } };
+}
+
+describe('arena', () => {
+  it('spawns every house robot on the floor, upright while idle for 1 s', () => {
+    for (const { id, design: d } of HOUSE) {
+      const a = arena(d, { kind: 'none' });
+      a.reset(1);
+      const z0 = a.pose(0).z;
+      for (let i = 0; i < 1 / CONTROL_DT; i++) a.step(null, null);
+      expect(a.outcome, id).toBeNull();
+      expect(a.data.ncon, id).toBeGreaterThan(0);
+      expect(a.pose(0).up, id).toBeGreaterThan(0.8);
+      // It settles rather than falling from height, sinking or being launched.
+      expect(Math.abs(a.pose(0).z - z0), id).toBeLessThan(0.07);
+      expect(a.pose(0).z, id).toBeGreaterThan(0);
+    }
+  });
+
+  it('replays a fight exactly from its seed and differs for another seed', () => {
+    const fight = (seed: number) => {
+      const m = new Match(mj, fighter('dozer', 1), fighter('crab', 2), seed, rules({ timeLimit: 3 }));
+      open.push(m);
+      const outcome = m.run();
+      return { outcome, a: { ...m.arena.pose(0) }, b: { ...m.arena.pose(1) } };
+    };
+    const first = fight(7);
+    expect(fight(7)).toEqual(first);
+    const other = fight(8);
+    expect([other.a, other.b]).not.toEqual([first.a, first.b]);
+  });
+
+  it.each([['a', 1], ['b', 0]] as const)('robot %s outside the ring loses', (side, winner) => {
+    const a = pair();
+    a.reset(1);
+    place(a, side, SIMPLE_RULES.ringRadius + 0.3, 0);
+    a.step(null, null);
+    expect(a.outcome).toMatchObject({ winner, reason: 'ring-out' });
+  });
+
+  it('decides by time when nobody leaves', () => {
+    const a = pair(rules({ timeLimit: 0.4, onTimeout: 'draw' }));
+    a.reset(1);
+    const o = finish(a);
+    expect(o).toMatchObject({ winner: null, reason: 'time' });
+    expect(o.time).toBeCloseTo(0.4, 6);
+  });
+
+  it.each([[0.1, 0.5, 0], [0.5, 0.1, 1], [0.3, 0.31, null]] as const)("'centre' timeout with robots at %f and %f", (ra, rb, winner) => {
+    const a = pair(rules({ timeLimit: 0.2, onTimeout: 'centre', centreMargin: 0.05 }));
+    a.reset(1);
+    place(a, 'a', ra, 0);
+    place(a, 'b', -rb, 0);
+    expect(finish(a)).toMatchObject({ winner, reason: 'time' });
+  });
+
+  it('shrinks the legal radius linearly down to shrinkTo', () => {
+    const a = pair(rules({ ringRadius: 0.9, timeLimit: 15, shrinkStart: 5, shrinkTo: 0.3 }));
+    const at = (t: number) => { a.time = t; return a.radius(); };
+    expect(at(0)).toBe(0.9);
+    expect(at(5)).toBe(0.9);
+    expect(at(7.5)).toBeCloseTo(0.75, 9);
+    expect(at(10)).toBeCloseTo(0.6, 9);
+    expect(at(15)).toBeCloseTo(0.3, 9);
+    expect(at(20)).toBeCloseTo(0.3, 9);
+  });
+
+  it('gives both sides the same observations in a mirrored state', () => {
+    for (const { id } of HOUSE) {
+      const a = pair(rules(), id), m = a.motors[0].length;
+      for (const seed of [1, 2]) {
+        a.reset(seed);
+        const pa = new Policy(m, new Float64Array(paramCount(m))), pb = new Policy(m, new Float64Array(paramCount(m)));
+        a.observe(0, pa);
+        a.observe(1, pb);
+        pa.obs.forEach((v, i) => expect(pb.obs[i], `${id}: obs ${i}, seed ${seed}`).toBeCloseTo(v, 6));
+      }
+    }
+  });
+});

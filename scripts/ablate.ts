@@ -1,5 +1,5 @@
 /** Which part makes a robot win? Swaps parts that have no motor, keeps the brain, and fights the house field.
- *   node scripts/ablate.ts --robot dozer */
+ *   bun scripts/ablate.ts --robot dozer */
 import { type Design, designStats, setNode } from '../src/core/design.ts';
 import { HOUSE } from '../src/core/house.ts';
 import { Match } from '../src/core/match.ts';

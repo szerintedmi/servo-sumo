@@ -1,6 +1,6 @@
 /**
  * Trains the house robots one stage at a time, several robots side by side.
- *   node scripts/train-house.ts --drill move|push|spar --gens 60 [--only dozer,crab] [--out public/house-brains.json]
+ *   bun scripts/train-house.ts --drill move|push|spar --gens 60 [--only dozer,crab] [--out public/house-brains.json]
  * Repeat `--drill spar` for more rounds: each round spars against everyone's brain from the round before.
  */
 import { HOUSE } from '../src/core/house.ts';

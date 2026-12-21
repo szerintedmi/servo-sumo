@@ -1,0 +1,3 @@
+# Run vite, vitest, tsc and playwright on Bun too, so Node isn't needed.
+[run]
+bun = true

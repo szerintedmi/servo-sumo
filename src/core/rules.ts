@@ -1,4 +1,4 @@
-/** Every number that defines the game. `npm run tournament` accepts overrides, so rule changes can be measured. */
+/** Every number that defines the game. `bun run tournament` accepts overrides, so rule changes can be measured. */
 export interface Rules {
   ringRadius: number;
   /** Seconds until a match is decided without a ring-out. */

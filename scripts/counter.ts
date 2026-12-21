@@ -1,5 +1,5 @@
 /** Can a robot be beaten on purpose? Trains challengers against one target only.
- *   node scripts/counter.ts --target dozer --gens 14 */
+ *   bun scripts/counter.ts --target dozer --gens 14 */
 import { Arena } from '../src/core/arena.ts';
 import { type Design, designStats, type PartNode, validateDesign } from '../src/core/design.ts';
 import { HOUSE } from '../src/core/house.ts';

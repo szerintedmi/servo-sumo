@@ -1,8 +1,8 @@
 /**
  * Is one kind of build simply best? Trains random legal designs briefly, fights them against the house robots and
  * reports how each part relates to winning. Append several seeds to one file, then summarise:
- *   node scripts/explore.ts --seed 1 --count 6 --out runs.jsonl
- *   node scripts/explore.ts --report runs.jsonl
+ *   bun scripts/explore.ts --seed 1 --count 6 --out runs.jsonl
+ *   bun scripts/explore.ts --report runs.jsonl
  */
 import { appendFileSync, readFileSync } from 'node:fs';
 import { Arena } from '../src/core/arena.ts';

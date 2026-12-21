@@ -1,6 +1,6 @@
 /**
  * Round robin between house robots, to judge rules and part costs.
- *   node scripts/tournament.ts [--n 20] [--rules simple] [--set '{"timeLimit":20}'] [--in file] [--write]
+ *   bun scripts/tournament.ts [--n 20] [--rules simple] [--set '{"timeLimit":20}'] [--in file] [--write]
  */
 import { Worker } from 'node:worker_threads';
 import type { Outcome } from '../src/core/arena.ts';

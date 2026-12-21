@@ -47,7 +47,7 @@ legs 38%. The best of each kind reach 72%, 59% and 70%. These groups are small (
 
 **Dozer is on top but beatable.** After 14 rounds against Dozer alone (40 test fights each), Zippy went from 3% to 75% and
 Centaur from 20% to 53%. New builds starting from nothing reached 46% (small four-wheeler on medium tyres) and 40% (four
-legs and a flipper). Six of the other house robots stayed at 28% or less. So training for an opponent pays off, for some bodies.
+legs and a flipper). The other seven house robots stayed at 28% or less. So training for an opponent pays off, for some bodies.
 
 ## Watch next
 

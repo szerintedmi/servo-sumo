@@ -1,0 +1,153 @@
+import { Arena, type Opponent } from './arena.ts';
+import type { Design } from './design.ts';
+import type { Fighter } from './match.ts';
+import type { Mujoco } from './physics.ts';
+import { adaptBrain, type Brain, Policy } from './policy.ts';
+import { Rng } from './rng.ts';
+import { CONTROL_DT, RULES, type Rules } from './rules.ts';
+
+/** move: chase a moving mark. push: shove a crate out. spar: fight real robots. */
+export type Drill = 'move' | 'push' | 'spar';
+/** Player-facing sliders, each 0..1. */
+export interface Coaching { aggression: number; caution: number; balance: number; efficiency: number }
+export const DEFAULT_COACHING: Coaching = { aggression: .5, caution: .5, balance: .5, efficiency: .2 };
+
+export interface EvalJob {
+  design: Design;
+  motorIds: string[];
+  drill: Drill;
+  coaching: Coaching;
+  sparring: Fighter[];
+  rules?: Rules;
+}
+
+const EPISODE: Record<Drill, number> = { move: 8, push: 10, spar: 14 };
+
+/** Scores brains for one job. Lives in a worker; keeps compiled worlds so only the first episode pays for them. */
+export class Evaluator {
+  private arenas: Arena[] = [];
+  private foes: (Policy | null)[] = [];
+  private job: EvalJob;
+  private rules: Rules;
+  constructor(mj: Mujoco, job: EvalJob) {
+    this.job = job; this.rules = job.rules ?? RULES;
+    const opps: Opponent[] = job.drill === 'move' ? [{ kind: 'none' }]
+      : job.drill === 'push' ? [{ kind: 'crate', mass: 1.5 }, { kind: 'crate', mass: 3 }]
+      : job.sparring.map(s => ({ kind: 'robot', design: s.design }));
+    if (!opps.length) throw new Error('sparring needs at least one partner');
+    opps.forEach((o, i) => {
+      const a = new Arena(mj, job.design, o, this.rules);
+      this.arenas.push(a);
+      const foe = o.kind === 'robot' ? job.sparring[i].brain : null;
+      this.foes.push(foe && new Policy(a.motors[1].length, adaptBrain(foe, a.motors[1], 1).theta));
+    });
+  }
+  dispose() { this.arenas.forEach(a => a.dispose()); }
+
+  /** Mean score over the seeds. Every brain of a generation sees the same seeds, so scores are comparable. */
+  score(theta: ArrayLike<number>, seeds: number[]): number {
+    let s = 0;
+    for (const seed of seeds) s += this.episode(theta, seed);
+    return s / seeds.length;
+  }
+
+  private episode(theta: ArrayLike<number>, seed: number): number {
+    const { drill, coaching: c } = this.job, i = seed % this.arenas.length, arena = this.arenas[i], foe = this.foes[i];
+    const me = new Policy(arena.motors[0].length, theta), rng = new Rng(seed ^ 0x5bd1e995), R = this.rules.ringRadius;
+    const wApproach = .6 + 1.2 * c.aggression, wPush = 1 + 4 * c.aggression, wCentre = .5 * c.caution, wUp = .1 + .8 * c.balance, wEnergy = .15 * c.efficiency;
+    const lossCost = 1.5 + 3 * c.caution;
+    const newTarget = () => { const a = rng.range(0, 2 * Math.PI), r = .8 * R * Math.sqrt(rng.next()); arena.target = { x: r * Math.cos(a), y: r * Math.sin(a) }; };
+    if (drill === 'move') newTarget();
+    foe?.reset();
+    arena.reset(seed);
+    const gap = () => { const a = arena.pose(0), b = arena.pose(1); return Math.hypot(a.x - b.x, a.y - b.y); };
+    let score = 0, dist = gap(), out = arena.pose(1).r;
+    const T = Math.min(EPISODE[drill], this.rules.timeLimit), steps = Math.round(T / CONTROL_DT);
+    for (let k = 0; k < steps; k++) {
+      arena.step(me, foe);
+      const o = arena.outcome, a = arena.pose(0);
+      if (o && o.reason !== 'time') {
+        if (o.reason === 'glitch') return -10;
+        const early = 1 - o.time / T;
+        return score + (o.winner === 0 ? 4 + 2 * early : -lossCost * (1 + early));
+      }
+      const d = gap(), r = arena.pose(1).r;
+      score += (drill === 'move' ? 2 : wApproach) * (dist - d);
+      dist = d;
+      if (drill === 'move') { if (d < .14) { score += .5; newTarget(); dist = gap(); } }
+      else { score += wPush * (r - out); out = r; }
+      let e = 0; for (const u of me.act) e += u * u;
+      score -= CONTROL_DT * (wCentre * (a.r / R) ** 2 + wUp * (1 - a.up) + wEnergy * e / Math.max(1, me.m));
+    }
+    return score;
+  }
+}
+
+/** Something that can score many brains at once: a worker pool in the browser or in Node. */
+export interface ScorePool {
+  setJob(job: EvalJob): Promise<void>;
+  /** Scores theta + sigma * sign * noise(seed) for each candidate, and plain theta when seed is null. */
+  score(theta: Float32Array, sigma: number, candidates: Candidate[], episodeSeeds: number[]): Promise<number[]>;
+}
+export interface Candidate { seed: number | null; sign: 1 | -1 }
+
+export function perturb(theta: ArrayLike<number>, sigma: number, c: Candidate): Float32Array {
+  const out = Float32Array.from(theta);
+  if (c.seed === null) return out;
+  const rng = new Rng(c.seed);
+  for (let i = 0; i < out.length; i++) out[i] += sigma * c.sign * rng.normal();
+  return out;
+}
+
+export interface Progress { generation: number; score: number; best: number }
+export interface EsOptions { pairs: number; sigma: number; lr: number; episodes: number }
+export const DEFAULT_ES: EsOptions = { pairs: 32, sigma: .08, lr: .04, episodes: 3 };
+
+/** Evolution strategy: try random nudges to the brain in opposite pairs, then step towards the ones that scored. */
+export class Trainer {
+  theta: Float32Array;
+  bestTheta: Float32Array;
+  best = -Infinity;
+  generation = 0;
+  private m: Float32Array; private v: Float32Array;
+  private rng: Rng;
+  private pool: ScorePool; private opt: EsOptions; private start: Brain;
+  constructor(pool: ScorePool, brain: Brain, seed: number, opt: Partial<EsOptions> = {}) {
+    this.pool = pool; this.start = brain; this.opt = { ...DEFAULT_ES, ...opt };
+    this.theta = Float32Array.from(brain.theta); this.bestTheta = this.theta.slice();
+    this.m = new Float32Array(this.theta.length); this.v = new Float32Array(this.theta.length);
+    this.rng = new Rng(seed);
+  }
+
+  /** One generation. `best` is a running average, so one lucky episode doesn't freeze progress. */
+  async step(): Promise<Progress> {
+    const { pairs, sigma, lr, episodes } = this.opt, n = this.theta.length;
+    const seed = () => this.rng.int(2 ** 31), seeds = Array.from({ length: pairs }, seed), eps = Array.from({ length: episodes }, seed);
+    const cands: Candidate[] = [...seeds.flatMap(s => [{ seed: s, sign: 1 }, { seed: s, sign: -1 }] as Candidate[]), { seed: null, sign: 1 }];
+    const scores = await this.pool.score(this.theta, sigma, cands, eps), centre = scores.pop()!;
+    const order = scores.map((_, i) => i).sort((a, b) => scores[a] - scores[b]), rank = new Float32Array(scores.length);
+    order.forEach((i, r) => { rank[i] = r / (scores.length - 1) - .5; });
+    const g = new Float32Array(n);
+    seeds.forEach((s, p) => {
+      const w = rank[2 * p] - rank[2 * p + 1], rng = new Rng(s);
+      for (let i = 0; i < n; i++) g[i] += w * rng.normal();
+    });
+    this.generation++;
+    this.smooth = this.generation === 1 ? centre : .85 * this.smooth + .15 * centre;
+    if (this.smooth >= this.best) { this.best = this.smooth; this.bestTheta = this.theta.slice(); }
+    const t = this.generation, scale = 1 / (2 * pairs * sigma);
+    for (let i = 0; i < n; i++) {
+      const gi = g[i] * scale - .002 * this.theta[i];
+      this.m[i] = .9 * this.m[i] + .1 * gi; this.v[i] = .99 * this.v[i] + .01 * gi * gi;
+      this.theta[i] += lr * (this.m[i] / (1 - .9 ** t)) / (Math.sqrt(this.v[i] / (1 - .99 ** t)) + 1e-8);
+    }
+    return { generation: this.generation, score: centre, best: this.best };
+  }
+  private smooth = 0;
+
+  /** The brain as it stands now, ready to save. */
+  brain(which: 'latest' | 'best' = 'latest'): Brain {
+    const t = which === 'best' ? this.bestTheta : this.theta;
+    return { motors: this.start.motors, theta: Array.from(t, x => +x.toFixed(4)), version: this.start.version + 1, generations: this.start.generations + this.generation };
+  }
+}

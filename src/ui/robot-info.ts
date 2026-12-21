@@ -60,6 +60,12 @@ export function resultText(m: Pick<MatchRecord, 'winner' | 'reason' | 'time'>, n
   return m.reason === 'time' ? `Time ran out and ${names[m.winner]} was nearer the centre.` : `${names[1 - m.winner]} left the ring after ${t}.`;
 }
 
+/** What to say about a robot that has no usable training, or null if it has some. */
+export function untrainedNote(r: Pick<RobotRecord, 'brain' | 'outdated'>): string | null {
+  if (r.brain) return null;
+  return r.outdated ? 'Its training is from an older version of the game and no longer fits. Train it again.' : 'Needs training before a ranked fight.';
+}
+
 /** The rules as the player should know them, always in step with RULES. */
 export function rulesText(): string {
   const r = RULES, s = [`The first robot to leave the ring loses.`];

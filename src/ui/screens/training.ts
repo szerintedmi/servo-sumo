@@ -5,12 +5,14 @@ import { type Brain, Policy } from '../../core/policy.ts';
 import { CONTROL_DT, RULES } from '../../core/rules.ts';
 import { type Coaching, DEFAULT_COACHING, type Drill, type EsOptions, Trainer } from '../../core/training.ts';
 import { browserPool } from '../../workers/browser-pool.ts';
+import { Rng } from '../../core/rng.ts';
 import type { WorkerPool } from '../../workers/protocol.ts';
-import { store } from '../../store/index.ts';
+import { type RobotRecord, store } from '../../store/index.ts';
 import { ScoreChart } from '../chart.ts';
 import { ask, fill, h, message, segmented, toast } from '../dom.ts';
-import { fighter, fittedBrain, newSeed, PAINT, paintOf, paintPair, problems } from '../robot-info.ts';
+import { elo, fighter, fittedBrain, newSeed, PAINT, paintOf, paintPair, problems, untrainedNote } from '../robot-info.ts';
 import type { Screen } from '../screen.ts';
+import { type Snapshot, Snapshots } from '../timeline.ts';
 import { Dohyo, disposeTree, RobotMeshes, Stage } from '../stage.ts';
 import { missing, robotHeader } from '../widgets.ts';
 
@@ -30,7 +32,9 @@ const SLIDERS: { key: keyof Coaching; label: string; low: string; high: string }
 ];
 const spare = Math.max(1, (navigator.hardwareConcurrency || 4) - 2);
 const WORKERS: Record<Effort, number> = { quiet: Math.min(2, spare), normal: Math.max(1, Math.min(6, Math.round(spare / 2))), full: Math.min(12, spare) };
-const EFFORT_KEY = 'servo-sumo-effort';
+const EFFORT_KEY = 'servo-sumo-effort', VIEW_KEY = 'servo-sumo-view';
+/** Partner id for the robot's own last saved brain. */
+const PAST = 'past';
 
 /** The newest brain, unless its running average has dropped well below the best one seen. */
 function pickBrain(t: Trainer, smooth: number): Brain {
@@ -50,31 +54,40 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
 
   /** The brain being worked on. `gained` counts rounds that are not saved yet. */
   let work = fittedBrain(robot.design, robot.brain), gained = 0;
+  /** Rounds behind the robot in total, and how many of them are saved. The chart and timeline count in these. */
+  let total = work.generations, savedAt = total;
+  const snaps = new Snapshots();
   let run: { stopped: boolean; pool: WorkerPool; trainer: Trainer | null; smooth: number; done: Promise<void> } | null = null, closed = false;
 
-  // ---- live preview
-  const stage = new Stage('Live view of the robot practising with what it has learned so far', { far: 4.5 });
+  /** Everyone it could spar with. Its past self is the brain it had when last saved. */
+  function partnersOnOffer(): RobotRecord[] { return robot.brain ? [{ ...robot, id: PAST, name: 'Its past self' }, ...others] : others; }
+  const chosen = () => partnersOnOffer().filter(r => partners.has(r.id));
+
+  // ---- view: the newest brain, or an earlier one from the timeline
+  const stage = new Stage('The robot practising', { far: 4.5 });
   stage.look([0, -2.7, 1.75], [0, 0, -.05]);
   const floor = new Dohyo(RULES.ringRadius);
   const mark = new Mesh(new CylinderGeometry(.06, .06, .006, 32).rotateX(Math.PI / 2), new MeshStandardMaterial({ color: '#f0bd45' }));
   mark.receiveShadow = true;
   stage.scene.add(floor.group, mark);
-  let demo: { arena: Arena; meshes: RobotMeshes; me: Policy; foe: Policy | null; drill: Drill; ended: number } | null = null, clock = 0, demoDrill: Drill = 'move';
+  let demo: { arena: Arena; meshes: RobotMeshes; me: Policy; foe: Policy | null; drill: Drill; ended: number; rng: Rng } | null = null, clock = 0;
+  let liveDrill: Drill = 'move', past: Snapshot | null = null, watchFoe = 'any', viewOn = localStorage.getItem(VIEW_KEY) !== 'off';
   function endDemo() { demo?.meshes.dispose(); demo?.arena.dispose(); demo = null; }
-  function startDemo() {
+  function startDemo(seed = newSeed()) {
     endDemo();
-    if (bad.length) return;
-    const drill = demoDrill, pool = others.filter(r => partners.has(r.id)), foe = drill === 'spar' && pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
-    const arena = new Arena(mj, robot.design, foe ? { kind: 'robot', design: foe.design } : drill === 'push' ? { kind: 'crate', mass: Math.random() < .5 ? 1.5 : 3 } : { kind: 'none' });
+    if (bad.length || !viewOn) return;
+    const rng = new Rng(seed), drill = past?.drill ?? liveDrill, pool = chosen(), foe = drill !== 'spar' ? null : pool.find(r => r.id === watchFoe) ?? pool[rng.int(pool.length)] ?? null;
+    const arena = new Arena(mj, robot.design, foe ? { kind: 'robot', design: foe.design } : drill === 'push' ? { kind: 'crate', mass: rng.int(2) ? 1.5 : 3 } : { kind: 'none' });
     demo = {
-      arena, drill, ended: 0, me: new Policy(arena.motors[0].length, work.theta), foe: foe && new Policy(arena.motors[1].length, fittedBrain(foe.design, foe.brain).theta),
+      arena, drill, rng, ended: 0, me: new Policy(arena.motors[0].length, past?.theta ?? snaps.newest!.theta), foe: foe && new Policy(arena.motors[1].length, fittedBrain(foe.design, foe.brain).theta),
       meshes: new RobotMeshes(arena, foe ? paintPair(robot.id, foe.id) : [PAINT[paintOf(robot.id)], '#b98a4e']),
     };
-    arena.reset(newSeed()); newMark(); demo.meshes.capture(); demo.meshes.capture();
+    arena.reset(seed); newMark(); demo.meshes.capture(); demo.meshes.capture();
     stage.scene.add(demo.meshes.group);
-    mark.visible = !foe && drill !== 'push';
+    mark.visible = drill === 'move';
+    against.textContent = foe ? `against ${foe.name}` : '';
   }
-  function newMark() { const a = Math.random() * 2 * Math.PI, r = .8 * RULES.ringRadius * Math.sqrt(Math.random()); demo!.arena.target = { x: r * Math.cos(a), y: r * Math.sin(a) }; }
+  function newMark() { const { rng, arena } = demo!, a = rng.range(0, 2 * Math.PI), r = .8 * RULES.ringRadius * Math.sqrt(rng.next()); arena.target = { x: r * Math.cos(a), y: r * Math.sin(a) }; }
   stage.onframe = dt => {
     if (!demo) return;
     clock += dt;
@@ -84,21 +97,73 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
       arena.step(me, foe); demo.meshes.capture();
       const p = arena.pose(0), t = arena.target;
       if (mark.visible && Math.hypot(p.x - t.x, p.y - t.y) < .14) newMark();
-      if (arena.outcome?.reason === 'glitch' || (arena.outcome && (demo.ended += CONTROL_DT) > 1.2) || arena.time > 12) { startDemo(); if (!demo) return; }
+      if (arena.outcome?.reason === 'glitch' || (arena.outcome && (demo.ended += CONTROL_DT) > 1.2) || (demo.drill !== 'spar' && arena.time > 12)) { startDemo(); if (!demo) return; }
     }
     floor.set(demo.arena.radius());
     mark.position.set(demo.arena.target.x, demo.arena.target.y, .004);
     demo.meshes.draw(clock / CONTROL_DT);
   };
-  /** Shows the newest weights without interrupting what the robot is doing. */
-  function refreshDemo(theta: Float32Array | number[]) { if (demo) demo.me.theta = theta.slice(); }
+
+  // ---- timeline
+  const chart = new ScoreChart(total), badge = h('p', { class: 'badge', 'data-testid': 'watching' }), against = h('span', { class: 'against' });
+  const slide = h('input', { type: 'range', class: 'time', 'aria-label': 'Round to watch', 'aria-describedby': 'time-help' });
+  const back = h('button', { type: 'button', class: 'btn', onclick: () => { watch(null); slide.focus(); } }, 'Back to live');
+  const foeSel = h('select', { onchange: () => { watchFoe = foeSel.value; startDemo(); } }), foeBox = h('label', { class: 'watch-foe' }, 'Watch it against', foeSel);
+  const viewBtn = h('button', { type: 'button', class: 'btn', onclick: () => { viewOn = !viewOn; localStorage.setItem(VIEW_KEY, viewOn ? 'on' : 'off'); applyView(); } });
+  const viewOff = h('p', { class: 'view-off' }, 'The view is off, which leaves more of the computer to the training.');
+  const timeHelp = h('p', { class: 'quiet', id: 'time-help' });
+  const timeBox = h('div', { class: 'timeline' }, slide, timeHelp);
+
+  /** Looks at an earlier brain, or at the newest again with null. Each look starts from the same marks, so brains compare fairly. */
+  function watch(s: Snapshot | null) {
+    if (s === snaps.newest) s = null;
+    if (s === past) { drawTimeline(); return; }
+    past = s;
+    startDemo(past ? 7 : undefined); drawTimeline();
+  }
+  slide.addEventListener('input', () => watch(snaps.list[snaps.nearest(+slide.value)]));
+  slide.addEventListener('keydown', e => {
+    const by = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -8, PageUp: 8 }[e.key];
+    if (!by) return;
+    e.preventDefault();
+    const at = snaps.nearest(past?.round ?? Infinity), i = past ? at : snaps.list.length - 1;
+    watch(snaps.list[Math.max(0, Math.min(snaps.list.length - 1, i + by))]);
+  });
+  function drawTimeline() {
+    const first = snaps.list[0].round, drill = past?.drill ?? liveDrill, at = past?.round ?? total;
+    slide.min = String(first); slide.max = String(Math.max(total, first + 1)); slide.value = String(total > first ? at : first + 1);
+    slide.disabled = snaps.list.length < 2;
+    slide.style.setProperty('--at', `${total > first ? (at - first) / (total - first) * 100 : 100}%`);
+    slide.setAttribute('aria-valuetext', past ? `Round ${at} of ${total}, ${DRILL[drill].doing}` : `Live, round ${total}`);
+    badge.className = past ? 'badge past' : 'badge';
+    fill(badge, h('b', {}, past ? `Looking back: round ${at} of ${total}` : run ? `Live: round ${total}` : `Newest: round ${total}`), ', ', DRILL[drill].doing, ' ', against);
+    back.textContent = run ? 'Back to live' : 'Back to newest'; back.hidden = !past;
+    timeHelp.textContent = snaps.list.length < 2 ? 'Once it has trained, drag here to see how it moved in earlier rounds.' : 'Drag to see how it moved in earlier rounds.';
+    chart.show(snaps.list.map(s => s.round), past?.round ?? null);
+    foeBox.hidden = drill !== 'spar' || !viewOn || chosen().length < 2;
+  }
+  function drawFoes() {
+    const list = chosen();
+    if (!list.some(r => r.id === watchFoe)) watchFoe = 'any';
+    fill(foeSel, h('option', { value: 'any', selected: watchFoe === 'any' }, 'Anyone'), list.map(r => h('option', { value: r.id, selected: r.id === watchFoe }, r.name)));
+  }
+  function applyView() {
+    viewBtn.textContent = viewOn ? 'Turn view off' : 'Turn view on';
+    stage.el.hidden = !viewOn; viewOff.hidden = viewOn; stage.setActive(viewOn);
+    if (viewOn) startDemo(); else endDemo();
+    drawTimeline();
+  }
+  /** Adds the newest brain to the timeline. The live view picks it up without interrupting what the robot is doing. */
+  function remember(theta: ArrayLike<number>) {
+    snaps.add(total, liveDrill, theta);
+    if (demo && !past) demo.me.theta = snaps.newest!.theta;
+  }
 
   // ---- training
-  const chart = new ScoreChart();
   function start() {
     const plan: [Drill, number][] = lesson === 'auto' ? [['move', AUTO_BASICS], ['push', AUTO_BASICS], ['spar', Infinity]] : [[lesson, Infinity]];
-    const sparring = all.filter(r => partners.has(r.id)).map(fighter);
-    if (plan.some(p => p[0] === 'spar') && !sparring.length) { toast('Choose at least one sparring partner.', true); return; }
+    const sparring = chosen().map(fighter);
+    if (needsPartner()) return;
     let pool: WorkerPool;
     try { pool = browserPool(WORKERS[effort]); } catch (e) { toast(`Training could not start. ${message(e)}`, true); return; }
     const me: NonNullable<typeof run> = { stopped: false, pool, trainer: null, smooth: 0, done: Promise.resolve() };
@@ -110,40 +175,42 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
           status(drill, 0, limit, null);
           await pool.setJob({ design: robot.design, motorIds: work.motors, drill, coaching: { ...coaching }, sparring: drill === 'spar' ? sparring : [] });
           if (me.stopped) break;
-          demoDrill = drill; chart.clear(); startDemo();
-          const t = me.trainer = new Trainer(pool, work, newSeed(), OPTIONS[drill]), base = gained;
+          liveDrill = drill; chart.startLesson(); if (!past) startDemo(); drawTimeline();
+          const t = me.trainer = new Trainer(pool, work, newSeed(), OPTIONS[drill]), base = total;
           while (!me.stopped && t.generation < limit) {
             const from = performance.now(), p = await t.step();
             me.smooth = p.generation === 1 ? p.score : .85 * me.smooth + .15 * p.score;
-            gained = base + p.generation;
             if (closed) return;
-            chart.push(p.score, me.smooth); refreshDemo(t.theta);
+            total = base + p.generation; gained = total - savedAt;
+            chart.push(total, drill, p.score, me.smooth); remember(t.theta); drawTimeline();
             status(drill, p.generation, limit, (performance.now() - from) / 1000);
           }
           bank(me);
+          if (me.stopped) break;
         }
       } catch (e) {
         bank(me);
         if (!me.stopped && !closed) toast(`Training stopped early. ${message(e)} What it learned so far is kept.`, true);
-      } finally { pool.dispose(); if (run === me) run = null; if (!closed) render(); }
+      } finally { pool.dispose(); if (run === me) run = null; if (!closed) { stage.setLight(false); render(); } }
     })();
-    render();
+    stage.setLight(true); render();
   }
   /** Moves what the running lesson has learned into `work`. */
-  function bank(r: NonNullable<typeof run>) { if (r.trainer?.generation) work = pickBrain(r.trainer, r.smooth); r.trainer = null; if (!closed) refreshDemo(work.theta); }
+  function bank(r: NonNullable<typeof run>) { if (r.trainer?.generation) work = pickBrain(r.trainer, r.smooth); r.trainer = null; if (!closed) { remember(work.theta); drawTimeline(); } }
   async function stop() { const r = run; if (!r) return; r.stopped = true; r.pool.dispose(); await r.done; }
   async function keep() {
     await stop();
     try {
       robot = await store.update(robot.id, { brain: work });
-      toast(`Saved. ${robot.name} has trained for ${work.generations} rounds.`); gained = 0;
+      toast(`Saved. ${robot.name} has trained for ${work.generations} rounds.`); renderPartners(); gained = 0; savedAt = total;
     } catch (e) { toast(`Could not save. ${message(e)}`, true); }
     render();
   }
   async function discard() {
     await stop();
-    work = fittedBrain(robot.design, robot.brain); gained = 0;
-    chart.clear(); refreshDemo(work.theta); render();
+    work = fittedBrain(robot.design, robot.brain); gained = 0; total = savedAt;
+    chart.cut(total); snaps.cut(total); past = null;
+    remember(work.theta); startDemo(); render();
   }
 
   // ---- controls
@@ -151,26 +218,45 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   const lessonBox = h('div', {}), partnerBox = h('fieldset', { class: 'partners' }), setup = h('fieldset', { class: 'plain' });
   function status(drill: Drill, g: number, limit: number, secs: number | null) {
     now.textContent = lesson === 'auto' ? `Step ${['move', 'push', 'spar'].indexOf(drill) + 1} of 3: ${DRILL[drill].doing}${limit < Infinity ? `, round ${g} of ${limit}` : ', until you stop it'}` : `Now ${DRILL[drill].doing}`;
-    counter.textContent = String(work.generations + (run?.trainer?.generation ?? 0));
+    counter.textContent = String(total);
     pace.textContent = secs === null ? 'Warming up…' : `${secs < 10 ? secs.toFixed(1) : Math.round(secs)} seconds per round`;
   }
+  const needsPartner = () => (lesson === 'spar' || lesson === 'auto') && !chosen().length;
+  const picked = h('span', { class: 'quiet', role: 'status', 'data-testid': 'picked' });
+  function partnersChanged() {
+    drawFoes(); picked.textContent = `${chosen().length} of ${partnersOnOffer().length} chosen`;
+    if (!run && !past && liveDrill === 'spar') startDemo();
+    if (!run) render();
+  }
   function renderPartners() {
-    const box = (r: typeof all[0]) => h('label', { class: 'check' }, h('input', {
-      type: 'checkbox', value: r.id, checked: partners.has(r.id), onchange: (e: Event) => { if ((e.target as HTMLInputElement).checked) partners.add(r.id); else partners.delete(r.id); if (!run && demoDrill === 'spar') startDemo(); },
-    }), r.name, r.brain ? null : h('small', {}, 'untrained'));
-    const mine = others.filter(r => r.owner === 'me');
-    fill(partnerBox, h('legend', {}, 'Sparring partners'), h('div', { class: 'checks' }, others.filter(r => r.owner === 'house').map(box)), mine.length ? h('div', { class: 'checks own' }, mine.map(box)) : null);
+    const list = partnersOnOffer();
+    const box = (r: RobotRecord) => h('label', { class: 'check' }, h('input', {
+      type: 'checkbox', value: r.id, checked: partners.has(r.id), onchange: (e: Event) => { if ((e.target as HTMLInputElement).checked) partners.add(r.id); else partners.delete(r.id); partnersChanged(); },
+    }), h('span', {}, r.name, h('small', {}, r.id === PAST ? `${r.brain!.generations} rounds` : r.brain ? `Elo ${elo(r.elo)}` : 'untrained')));
+    const set = (label: string, on: boolean) => h('button', { type: 'button', class: 'btn small', 'aria-label': `${label} partners`, onclick: () => {
+      for (const r of list) if (on) partners.add(r.id); else partners.delete(r.id);
+      for (const i of partnerBox.querySelectorAll<HTMLInputElement>('input')) i.checked = on;
+      partnersChanged();
+    } }, label);
+    const self = list.filter(r => r.id === PAST), house = list.filter(r => r.owner === 'house'), mine = list.filter(r => r.owner === 'me' && r.id !== PAST);
+    const group = (label: string, rs: RobotRecord[]) => rs.length ? h('div', { role: 'group', 'aria-label': label }, h('p', { class: 'quiet' }, label), h('div', { class: 'checks' }, rs.map(box))) : null;
+    fill(partnerBox, h('legend', {}, 'Sparring partners'), h('div', { class: 'row pick' }, set('All', true), set('None', false), picked),
+      group(robot.name, self), group('Your robots', mine), group('House robots', house));
     partnerBox.hidden = lesson === 'move' || lesson === 'push';
+    partnersChanged();
   }
   function render() {
     setup.disabled = !!run;
+    const alone = needsPartner();
     fill(actions, run
       ? h('button', { type: 'button', class: 'btn main', onclick: () => void stop() }, 'Stop training')
-      : h('button', { type: 'button', class: `btn ${gained ? '' : 'main'}`, onclick: start }, gained ? 'Train more' : 'Start training'),
-      gained && !run ? [h('button', { type: 'button', class: 'btn main', onclick: () => void keep() }, 'Save training'), h('button', { type: 'button', class: 'btn', onclick: () => void discard() }, 'Discard')] : null);
+      : h('button', { type: 'button', class: `btn ${gained ? '' : 'main'}`, disabled: alone, onclick: start }, gained ? 'Train more' : 'Start training'),
+      gained && !run ? [h('button', { type: 'button', class: 'btn main', onclick: () => void keep() }, 'Save training'), h('button', { type: 'button', class: 'btn', onclick: () => void discard() }, 'Discard')] : null,
+      alone && !run ? h('p', { class: 'note' }, 'Choose at least one sparring partner first.') : null);
+    drawTimeline();
     if (run) return;
-    counter.textContent = String(work.generations);
-    now.textContent = gained ? `${gained} new ${gained === 1 ? 'round' : 'rounds'}, not saved yet` : work.generations ? 'Showing what it knows so far' : 'It knows nothing yet, so it just stands there';
+    counter.textContent = String(total);
+    now.textContent = gained ? `${gained} new ${gained === 1 ? 'round' : 'rounds'}, not saved yet` : work.generations ? 'All training is saved' : robot.outdated ? untrainedNote(robot)! : 'Not trained yet. It has only its instincts to go on.';
     pace.textContent = '';
   }
   lessonBox.append(segmented<Lesson>('Lesson', [
@@ -178,7 +264,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     { value: 'move', label: 'Move', hint: 'Chase a mark around the ring.' },
     { value: 'push', label: 'Push', hint: 'Shove a heavy crate over the edge.' },
     { value: 'spar', label: 'Spar', hint: 'Fight real robots.' },
-  ], lesson, v => { lesson = v; demoDrill = v === 'auto' ? 'move' : v; renderPartners(); startDemo(); }, 'cards'));
+  ], lesson, v => { lesson = v; liveDrill = v === 'auto' ? 'move' : v; past = null; renderPartners(); startDemo(); render(); }, 'cards'));
   setup.append(lessonBox, partnerBox,
     h('fieldset', { class: 'sliders' }, h('legend', {}, 'Coaching'), SLIDERS.map(s => {
       const inp = h('input', { type: 'range', min: 0, max: 100, step: 5, value: String(coaching[s.key] * 100), 'aria-describedby': `ends-${s.key}` });
@@ -189,16 +275,19 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     segmented<Effort>('Computer effort', [
       { value: 'quiet', label: 'Quiet' }, { value: 'normal', label: 'Normal' }, { value: 'full', label: 'Full' },
     ], effort, v => { effort = v; localStorage.setItem(EFFORT_KEY, v); }));
-  renderPartners(); render();
-  if (lesson !== 'auto') demoDrill = lesson;
-  startDemo();
+  if (lesson !== 'auto') liveDrill = lesson;
+  remember(work.theta);
+  if (bad.length) stage.setActive(false); else { renderPartners(); applyView(); }
 
   return {
     title: `Train ${robot.name}`, nav: 'garage',
     el: h('div', { class: 'page training' }, robotHeader(robot, 'train'),
       bad.length ? h('div', { class: 'empty' }, h('h2', {}, 'Fix the robot before training it'), h('ul', {}, bad.map(b => h('li', {}, b))), h('a', { class: 'btn main', href: `#/build/${robot.id}` }, 'Open the workshop'))
         : h('div', { class: 'dojo' }, h('section', { class: 'setup' }, setup),
-          h('div', { class: 'view' }, stage.el, h('div', { class: 'live' }, h('div', { class: 'tally' }, h('div', {}, counter, ' rounds trained'), now, pace), actions), h('h2', {}, 'Score'), chart.el))),
+          h('div', { class: 'view' }, h('div', { class: 'screen' }, stage.el, viewOff, badge),
+            h('div', { class: 'row watchbar' }, back, foeBox, viewBtn),
+            h('div', { class: 'live' }, h('div', { class: 'tally' }, h('div', {}, counter, ' rounds trained'), now, pace), actions),
+            h('section', { class: 'progress' }, h('h2', {}, 'Progress'), timeBox, chart.el)))),
     dirty: () => gained > 0,
     async canLeave() {
       if (!gained) return true;

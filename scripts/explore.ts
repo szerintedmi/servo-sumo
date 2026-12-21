@@ -1,7 +1,7 @@
 /**
  * Is one kind of build simply best? Trains random legal designs briefly, fights them against the house robots and
  * reports how each part relates to winning. Append several seeds to one file, then summarise:
- *   node scripts/explore.ts --seed 1 --count 10 --out runs.jsonl
+ *   node scripts/explore.ts --seed 1 --count 6 --out runs.jsonl
  *   node scripts/explore.ts --report runs.jsonl
  */
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -52,21 +52,23 @@ function randomDesign(): { design: Design; kg: number } {
       if (validateDesign(next, rules).filter(e => !e.includes('motor.')).length === 0) d = next;
     }
     const s = designStats(d);
-    if (s.motors < 2 || validateDesign(d, rules).length) continue;
+    const n: Partial<Record<PartType, number>> = {}; walk(d, x => { n[x.type] = (n[x.type] ?? 0) + 1; });
+    // Skip builds that can't travel; they only tell us that standing still loses.
+    if (!((n.wheel ?? 0) >= 2 || (n.leg ?? 0) >= 2 || (n.segment ?? 0) >= 4) || validateDesign(d, rules).length) continue;
     const w = new Arena(mj, d, { kind: 'none' }), kg = w.mass(); w.dispose();
     if (kg <= rules.maxMass && s.cost > rules.budget * .7) return { design: d, kg };
   }
 }
 
-const todo = Array.from({ length: +(a.count ?? 10) }, randomDesign), n = +(a.n ?? 8), stages: [Drill, number][] = [['move', 25], ['push', 8], ['spar', +(a.spar ?? 12)]];
-await Promise.all(Array.from({ length: +(a.lanes ?? 5) }, async () => {
+const todo = Array.from({ length: +(a.count ?? 10) }, randomDesign), n = +(a.n ?? 8), stages: [Drill, number][] = [['move', 20], ['push', 5], ['spar', +(a.spar ?? 8)]];
+await Promise.all(Array.from({ length: +(a.lanes ?? 6) }, async () => {
   const pool = nodePool(1);
   for (let t = todo.shift(); t; t = todo.shift()) {
     const { design, kg } = t, w = new Arena(mj, design, { kind: 'none' });
     let brain = newBrain(w.motors[0], 1); w.dispose();
     for (const [drill, gens] of stages) {
       await pool.setJob({ design, motorIds: brain.motors, drill, coaching: DEFAULT_COACHING, sparring: field, rules });
-      const tr = new Trainer(pool, brain, 5, { pairs: 20, episodes: 3, lr: drill === 'spar' ? .025 : .04 });
+      const tr = new Trainer(pool, brain, 5, { pairs: 16, episodes: 2, lr: drill === 'spar' ? .025 : .04 });
       for (let g = 0; g < gens; g++) await tr.step();
       brain = tr.brain();
     }

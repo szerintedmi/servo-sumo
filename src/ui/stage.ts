@@ -8,7 +8,7 @@ import type { Arena } from '../core/arena.ts';
 import { RING_HEIGHT } from '../core/rules.ts';
 
 export const SKY = '#cfe6e4';
-const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function disposeTree(o: Object3D) {
   o.traverse(x => {
@@ -172,6 +172,7 @@ export class Stage {
   private renderer = new WebGLRenderer({ antialias: true });
   private watch: ResizeObserver;
   private last = 0;
+  private active = true; private minGap = 0; private slide = 0; private slideTo = 0;
   constructor(label: string, opts: { size?: number; far?: number; near?: number } = {}) {
     const c = this.renderer.domElement;
     c.setAttribute('role', 'img'); c.setAttribute('aria-label', label);
@@ -181,36 +182,50 @@ export class Stage {
     this.scene.background = new Color(SKY);
     this.camera.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, c);
-    Object.assign(this.controls, { enableDamping: !reduced(), maxPolarAngle: 1.5, minDistance: opts.near ?? .3, maxDistance: opts.far ?? 5, enablePan: false });
+    Object.assign(this.controls, { enableDamping: !reducedMotion(), maxPolarAngle: 1.5, minDistance: opts.near ?? .3, maxDistance: opts.far ?? 5, enablePan: false });
     lights(this.scene, opts.size ?? 1.2);
-    this.watch = new ResizeObserver(() => {
-      const w = this.el.clientWidth, h = this.el.clientHeight;
-      if (!w || !h) return;
-      this.renderer.setSize(w, h, false);
-      this.camera.aspect = w / h;
-      // Keep the whole subject in view on tall, narrow screens.
-      this.camera.zoom = Math.min(1, (w / h) / 1.25);
-      this.camera.updateProjectionMatrix();
-    });
+    this.watch = new ResizeObserver(() => this.fit());
     this.watch.observe(this.el);
-    this.renderer.setAnimationLoop(t => {
+    this.renderer.setAnimationLoop(this.frame);
+  }
+  private frame = (t: number) => {
+      if (document.hidden || t - this.last < this.minGap) return;
       const dt = Math.min(.1, (t - (this.last || t)) / 1000); this.last = t;
+      if (this.slide !== this.slideTo) {
+        this.slide = reducedMotion() || Math.abs(this.slideTo - this.slide) < .002 ? this.slideTo : this.slide + (this.slideTo - this.slide) * Math.min(1, dt * 6);
+        this.fit();
+      }
       this.onframe(dt);
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
-    });
+  };
+  private fit() {
+    const w = this.el.clientWidth, h = this.el.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    // Keep the whole subject in view on tall, narrow screens.
+    this.camera.zoom = Math.min(1, (w / h) / 1.25);
+    if (this.slide) this.camera.setViewOffset(w, h, w * this.slide, 0, w, h); else this.camera.clearViewOffset();
+    this.camera.updateProjectionMatrix();
+  }
+  /** Stops or restarts all stepping and drawing. */
+  setActive(on: boolean) { if (on === this.active) return; this.active = on; this.last = 0; this.renderer.setAnimationLoop(on ? this.frame : null); }
+  /** Draws less often and less finely, to leave the computer to the training. */
+  setLight(on: boolean) {
+    // A little under 1/30 s, so a 60 Hz screen settles on every second frame.
+    this.minGap = on ? 30 : 0;
+    this.renderer.setPixelRatio(on ? 1 : Math.min(devicePixelRatio, 2));
+    this.fit();
+  }
+  /** Where a point of the scene is on the stage, in CSS pixels. Null if it is behind the camera. */
+  project(v: Vector3): { x: number; y: number } | null {
+    const p = v.clone().project(this.camera);
+    return p.z > 1 ? null : { x: (p.x + 1) / 2 * this.el.clientWidth, y: (1 - p.y) / 2 * this.el.clientHeight };
   }
   look(from: [number, number, number], at: [number, number, number] = [0, 0, 0]) { this.camera.position.set(...from); this.controls.target.set(...at); this.controls.update(); }
-  /** Slides the picture left to make room for a panel, on screens wide enough to have one there. */
-  shift(by: number) {
-    if (innerWidth <= 896) return;
-    const to = new Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).multiplyScalar(by), n = reduced() ? 1 : 24, before = this.onframe;
-    let i = 0;
-    this.onframe = dt => {
-      if (i++ < n) { const s = to.clone().divideScalar(n); this.camera.position.add(s); this.controls.target.add(s); }
-      before(dt);
-    };
-  }
+  /** Moves the picture left by a share of the width, to make room for a panel on screens wide enough to have one there. */
+  shift(share: number) { this.slideTo = innerWidth > 896 ? share : 0; }
   /** The nearest part or slot of `objects` under the pointer. Outlines carry no path and are ignored. */
   pick(e: PointerEvent | MouseEvent, objects: Object3D[]): Object3D | null {
     const r = this.renderer.domElement.getBoundingClientRect(), ray = new Raycaster();

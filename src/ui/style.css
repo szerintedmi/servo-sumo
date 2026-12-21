@@ -97,7 +97,7 @@ dialog form { display: grid; gap: 1rem; }
 .check input { width: 1.15rem; height: 1.15rem; margin: 0; flex: none; }
 .check small { color: var(--soft); }
 
-#toasts { position: fixed; right: 1rem; bottom: 1rem; z-index: 5; display: grid; gap: .5rem; width: min(25rem, calc(100vw - 2rem)); }
+#toasts { position: fixed; right: 1rem; bottom: 1rem; z-index: 5; display: grid; gap: .5rem; width: min(18rem, calc(100vw - 2rem)); }
 .toast { display: flex; gap: .75rem; align-items: start; justify-content: space-between; padding: .8rem 1rem; background: var(--ink); color: #fff; border-radius: 5px; }
 .toast.bad { background: #a82a1b; }
 .toast button { border: 0; background: none; color: inherit; font-size: 1.4rem; line-height: 1; min-width: 1.75rem; min-height: 1.75rem; cursor: pointer; }
@@ -167,7 +167,7 @@ fieldset:disabled :is(label, input) { cursor: not-allowed; }
 .dojo { display: grid; grid-template-columns: minmax(18rem, 25rem) minmax(0, 1fr); gap: 2rem; align-items: start; }
 .setup > fieldset { display: grid; gap: 1.4rem; }
 .dojo .view { display: grid; gap: 1rem; }
-.dojo .stage { height: clamp(17rem, 100dvh - 26rem, 38rem); }
+.dojo .stage { height: clamp(17rem, 100dvh - 24rem, 38rem); }
 .checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); gap: 0 .75rem; }
 .checks.own { margin-top: .4rem; padding-top: .4rem; border-top: 2px solid var(--line); }
 .sliders { display: grid; gap: .8rem; }
@@ -185,13 +185,38 @@ input[type='range']::-moz-range-thumb { width: 1rem; height: 1rem; border-radius
 .chart svg { display: block; width: 100%; height: 170px; background: var(--paper); border-radius: 4px; touch-action: pan-y; }
 .chart text { font: 500 12px Maru, sans-serif; fill: var(--soft); }
 .chart .grid { stroke: #d6e6e4; } .chart .axis { stroke: var(--line); }
-.chart .raw { fill: #8f97bd; }
+.chart .raw { fill: none; stroke: #8f97bd; stroke-width: 3; stroke-linecap: round; }
+.chart .marks { stroke: var(--soft); stroke-width: 1.5; }
+.chart .watching { stroke: var(--red); stroke-width: 2; }
+.chart .lesson { font-weight: 700; }
 .chart .avg { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .dot { fill: var(--red); stroke: var(--paper); stroke-width: 2; }
 .chart .cross { stroke: var(--soft); }
 .readout { margin-top: .3rem; font-size: .92rem; color: var(--soft); font-variant-numeric: tabular-nums; }
 
+/* Looking at a brain: badge, timeline, chart. The slider's ends line up with the chart's first and last round. */
+.screen { position: relative; }
+.badge { position: absolute; left: 0; top: 0; max-width: 100%; padding: .45rem 1rem .5rem; background: var(--ink); color: #fff; border-radius: 6px 0 5px; }
+.badge.past { background: var(--straw); color: var(--ink); }
+.view-off { display: grid; place-content: center; min-height: 9rem; padding: 3rem 1rem 1.5rem; text-align: center; background: var(--sky); border-radius: 6px; }
+.watchbar > :last-child { margin-left: auto; }
+.watch-foe { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-weight: 700; }
+.watch-foe select { min-height: 2.5rem; padding: .2rem .5rem; border: 2px solid var(--ink); border-radius: 5px; background: #fff; font-weight: 500; }
+.progress h2 { margin-bottom: .3rem; }
+.timeline { display: flex; flex-direction: column-reverse; }
+input.time { width: calc(100% - 27px); margin-left: 27px; }
+input.time:disabled { opacity: .4; cursor: not-allowed; }
+.partners { display: grid; gap: .5rem; }
+.checks .check span { line-height: 1.15; padding: .2rem 0; }
+.checks .check small { display: block; }
+.btn.small { min-height: 2rem; padding: .1rem .8rem; }
+
 /* Arena */
+.tag { position: absolute; left: 0; top: 0; padding: .05rem .5rem .1rem; background: var(--paint); color: #fff; font-weight: 700; font-size: .9rem; white-space: nowrap; border-radius: 3px; pointer-events: none; will-change: transform; }
+.seg.inline { display: flex; align-items: center; gap: .6rem; }
+.seg.inline legend { float: left; margin: 0; }
+.arena .controls + p { text-align: center; margin-top: .5rem; }
+.pause { min-width: 5.2rem; }
 .faceoff { display: grid; grid-template-columns: minmax(0, 22rem) minmax(12rem, 18rem) minmax(0, 22rem); justify-content: center; gap: 2rem; align-items: center; }
 .corner { display: grid; gap: 1rem; }
 .middle { display: grid; gap: .8rem; justify-items: center; text-align: center; }
@@ -213,7 +238,7 @@ input[type='range']::-moz-range-thumb { width: 1rem; height: 1rem; border-radius
 .elo-change > div { padding: .35rem 1rem; border-left: .4rem solid var(--paint); text-align: left; }
 .elo-change dd { font: 400 1.35rem/1.2 var(--display); display: flex; gap: .5rem; align-items: baseline; }
 .elo-change small { font: 700 1rem Maru, sans-serif; }
-.controls { justify-content: center; margin-top: 1rem; }
+.controls { justify-content: center; gap: .75rem 2rem; margin-top: 1rem; }
 
 /* Leaderboard */
 .scroll { overflow-x: auto; margin-bottom: 2.5rem; }
@@ -230,7 +255,7 @@ input[type='range']::-moz-range-thumb { width: 1rem; height: 1rem; border-radius
 .stars .loss { background: var(--ink); }
 .stars .draw { background: linear-gradient(90deg, var(--ink) 50%, #fff 50%); }
 .history { margin-top: .8rem; display: grid; }
-.history li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.6fr) auto; gap: .2rem 1.5rem; padding: .6rem 0; border-bottom: 2px solid var(--sky); }
+.history li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.6fr) auto 5.5rem; align-items: center; gap: .2rem 1.5rem; min-height: 3.6rem; padding: .6rem 0; border-bottom: 2px solid var(--sky); }
 .pair { display: flex; flex-wrap: wrap; gap: .1rem .6rem; align-items: baseline; }
 .pair b { font-weight: 500; } .pair .won b { font-weight: 700; text-decoration: underline 3px var(--straw); text-underline-offset: 3px; }
 .pair small { margin-left: .35rem; }
@@ -245,7 +270,7 @@ input[type='range']::-moz-range-thumb { width: 1rem; height: 1rem; border-radius
   .dojo .view { grid-row: 1; }
   .faceoff { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
   .corner { max-width: 26rem; width: 100%; margin: auto; }
-  .history li { grid-template-columns: minmax(0, 1fr); }
+  .history li { grid-template-columns: minmax(0, 1fr); justify-items: start; }
   .result { position: static; translate: none; width: 100%; margin-top: 1rem; }
 }
 @media (max-width: 40rem) {

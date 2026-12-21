@@ -4,10 +4,11 @@ import type { Mount, Screen } from './ui/screen.ts';
 import { arenaScreen } from './ui/screens/arena.ts';
 import { garageScreen } from './ui/screens/garage.ts';
 import { leaderboardScreen } from './ui/screens/leaderboard.ts';
+import { replayScreen } from './ui/screens/replay.ts';
 import { trainingScreen } from './ui/screens/training.ts';
 import { workshopScreen } from './ui/screens/workshop.ts';
 
-const ROUTES: Record<string, Mount> = { garage: garageScreen, build: workshopScreen, train: trainingScreen, arena: arenaScreen, leaderboard: leaderboardScreen };
+const ROUTES: Record<string, Mount> = { garage: garageScreen, build: workshopScreen, train: trainingScreen, arena: arenaScreen, leaderboard: leaderboardScreen, replay: replayScreen };
 const main = document.getElementById('main')!;
 let current: Screen | null = null, shown = '', turn = 0, asking = false, first = true;
 

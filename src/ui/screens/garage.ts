@@ -4,7 +4,7 @@ import { START_ELO } from '../../core/elo.ts';
 import { type RobotRecord, store } from '../../store/index.ts';
 import { cleanName, exportRobot, importRobot, NAME_MAX } from '../../store/transfer.ts';
 import { ask, fill, h, message, toast } from '../dom.ts';
-import { problems } from '../robot-info.ts';
+import { problems, untrainedNote } from '../robot-info.ts';
 import { go, type Screen } from '../screen.ts';
 import { banner } from '../widgets.ts';
 
@@ -46,7 +46,7 @@ export async function garageScreen(): Promise<Screen> {
     });
     const link = (page: string, label: string, cls = '') => h('a', { class: `btn ${cls}`, href: `#/${page}/${r.id}`, 'aria-label': `${label} ${r.name}` }, label);
     return banner(r, {
-      note: bad.length ? `Can't fight yet: ${bad[0]}` : r.brain ? null : 'Needs training before it can fight.',
+      note: bad.length ? `Can't fight yet: ${bad[0]}` : untrainedNote(r),
       body: [h('div', { class: 'row' }, link('build', 'Build', bad.length ? 'main' : ''), link('train', 'Train', !bad.length && !r.brain ? 'main' : ''), link('arena', 'Fight', !bad.length && r.brain ? 'main' : ''), more), menu],
     });
   }

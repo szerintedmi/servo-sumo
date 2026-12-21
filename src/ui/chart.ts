@@ -1,50 +1,75 @@
+import type { Drill } from '../core/training.ts';
 import { h } from './dom.ts';
 
 const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag: string, attrs: Record<string, string | number>) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
+const LESSON: Record<Drill, string> = { move: 'Move', push: 'Push', spar: 'Spar' };
+/** Left and right space around the plot. The timeline slider in style.css uses the same numbers. */
+const H = 170, L = 38, R = 11, B = 22, TOP = 20;
 
-/** Live score line for one lesson: faint dots are single rounds, the line is their running average. */
+interface Point { round: number; score: number; avg: number; drill: Drill; lesson: number }
+
+/** Score over the whole session: faint dots are single rounds, the line is their running average within a lesson. */
 export class ScoreChart {
   readonly el: HTMLElement;
   private plot = svg('svg', { role: 'img', 'aria-label': 'Score per training round' }) as SVGSVGElement;
-  private tip = h('p', { class: 'readout' }, 'Scores appear here once training starts.');
-  private raw: number[] = []; private avg: number[] = [];
+  private tip = h('p', { class: 'readout' });
+  private pts: Point[] = [];
+  private lesson = 0; private first: number;
+  private marks: number[] = []; private at: number | null = null;
   private hover: number | null = null;
   private watch = new ResizeObserver(() => this.draw());
-  constructor() {
+  /** `first` is the number of rounds the robot had behind it when the page opened. */
+  constructor(first: number) {
+    this.first = first;
     this.el = h('figure', { class: 'chart' }, this.plot, this.tip);
     this.watch.observe(this.el);
     this.plot.addEventListener('pointermove', e => {
-      const n = this.raw.length; if (!n) return;
-      const r = this.plot.getBoundingClientRect(), f = (e.clientX - r.left - L) / (r.width - L - 10);
-      this.hover = Math.max(0, Math.min(n - 1, Math.round(f * (Math.max(n, MIN) - 1)))); this.draw();
+      const n = this.pts.length; if (!n) return;
+      const r = this.plot.getBoundingClientRect(), f = (e.clientX - r.left - L) / (r.width - L - R);
+      this.hover = Math.max(0, Math.min(n - 1, Math.round(f * (this.pts[n - 1].round - this.first)) - 1)); this.draw();
     });
     this.plot.addEventListener('pointerleave', () => { this.hover = null; this.draw(); });
   }
-  clear() { this.raw = []; this.avg = []; this.hover = null; this.draw(); }
-  push(score: number, smooth: number) { this.raw.push(score); this.avg.push(smooth); this.draw(); }
+  /** Lessons are scored differently, so each gets its own line. */
+  startLesson() { this.lesson++; }
+  push(round: number, drill: Drill, score: number, avg: number) { this.pts.push({ round, drill, score, avg, lesson: this.lesson }); }
+  cut(round: number) { this.pts = this.pts.filter(p => p.round <= round); this.hover = null; }
+  /** Rounds that can be played back, and the one being watched if it isn't the newest. */
+  show(marks: number[], at: number | null) { this.marks = marks; this.at = at; this.draw(); }
   dispose() { this.watch.disconnect(); }
+
   private draw() {
-    const W = this.el.clientWidth || 300, n = this.raw.length;
+    if (document.hidden) return;
+    const W = this.el.clientWidth || 300, n = this.pts.length;
     this.plot.setAttribute('viewBox', `0 0 ${W} ${H}`); this.plot.replaceChildren();
-    if (!n) { this.tip.textContent = 'Scores appear here once training starts.'; this.plot.append(svg('line', { x1: L, x2: W - 10, y1: H - B, y2: H - B, class: 'axis' })); return; }
+    if (!n) { this.tip.textContent = 'Scores appear here once training starts.'; this.plot.append(svg('line', { x1: L, x2: W - R, y1: H - B, y2: H - B, class: 'axis' })); return; }
     // A few wild rounds shouldn't flatten the rest of the line.
-    const s = [...this.raw].sort((a, b) => a - b), lo0 = Math.min(s[Math.floor(n * .03)], ...this.avg), hi0 = Math.max(s[Math.ceil(n * .97) - 1], ...this.avg);
-    const pad = Math.max(.5, (hi0 - lo0) * .12), lo = lo0 - pad, hi = hi0 + pad, span = Math.max(n, MIN) - 1;
-    const x = (i: number) => L + (i / span) * (W - L - 10), y = (v: number) => 8 + (1 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * (H - B - 8);
+    const s = this.pts.map(p => p.score).sort((a, b) => a - b), avgs = this.pts.map(p => p.avg);
+    const lo0 = avgs.reduce((a, b) => Math.min(a, b), s[Math.floor(n * .03)]), hi0 = avgs.reduce((a, b) => Math.max(a, b), s[Math.ceil(n * .97) - 1]);
+    const pad = Math.max(.5, (hi0 - lo0) * .12), lo = lo0 - pad, hi = hi0 + pad, end = this.pts[n - 1].round;
+    const x = (round: number) => L + (round - this.first) / Math.max(1, end - this.first) * (W - L - R);
+    const y = (v: number) => TOP + (1 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * (H - B - TOP);
+    const text = (t: string, px: number, py: number, anchor: string, cls = '') => { const e = svg('text', { x: px, y: py, 'text-anchor': anchor, class: cls }); e.textContent = t; this.plot.append(e); };
     const step = nice((hi - lo) / 3);
-    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
-      const t = svg('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }); t.textContent = String(+v.toFixed(2));
-      this.plot.append(svg('line', { x1: L, x2: W - 10, y1: y(v), y2: y(v), class: 'grid' }), t);
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) { this.plot.append(svg('line', { x1: L, x2: W - R, y1: y(v), y2: y(v), class: 'grid' })); text(String(+v.toFixed(2)), L - 6, y(v) + 4, 'end'); }
+    text(`Round ${this.first}`, L, H - 5, 'start'); text(String(end), W - R, H - 5, 'end');
+    this.plot.append(svg('path', { d: this.marks.map(m => `M${x(m).toFixed(1)} ${H - B}v5`).join(''), class: 'marks' }));
+    this.plot.append(svg('path', { d: this.pts.map(p => `M${x(p.round).toFixed(1)} ${y(p.score).toFixed(1)}h0`).join(''), class: 'raw' }));
+    let labelled = -Infinity;
+    for (let i = 0; i < n;) {
+      let j = i; while (j < n && this.pts[j].lesson === this.pts[i].lesson) j++;
+      const part = this.pts.slice(i, j), from = x(part[0].round - 1);
+      if (i) this.plot.append(svg('line', { x1: from, x2: from, y1: 4, y2: H - B, class: 'cross' }));
+      if (from > labelled) { text(LESSON[part[0].drill], from + 5, 14, 'start', 'lesson'); labelled = from + 44; }
+      this.plot.append(svg('path', { d: part.map((p, k) => `${k ? 'L' : 'M'}${x(p.round).toFixed(1)} ${y(p.avg).toFixed(1)}`).join(''), class: 'avg' }));
+      i = j;
     }
-    for (const [i, anchor] of [[0, 'start'], [span, 'end']] as const) { const t = svg('text', { x: x(i), y: H - 4, 'text-anchor': anchor }); t.textContent = i ? String(i + 1) : 'Round 1'; this.plot.append(t); }
-    this.raw.forEach((v, i) => this.plot.append(svg('circle', { cx: x(i), cy: y(v), r: n > 150 ? 1.2 : 2, class: 'raw' })));
-    this.plot.append(svg('polyline', { points: this.avg.map((v, i) => `${x(i)},${y(v)}`).join(' '), class: 'avg' }));
-    const at = this.hover ?? n - 1;
-    if (this.hover !== null) this.plot.append(svg('line', { x1: x(at), x2: x(at), y1: 8, y2: H - B, class: 'cross' }));
-    this.plot.append(svg('circle', { cx: x(at), cy: y(this.avg[at]), r: 4.5, class: 'dot' }));
-    this.tip.textContent = `Round ${at + 1}: average ${this.avg[at].toFixed(1)}, this round ${this.raw[at].toFixed(1)}. Higher is better.`;
+    if (this.at !== null) this.plot.append(svg('line', { x1: x(this.at), x2: x(this.at), y1: 4, y2: H - B, class: 'watching' }));
+    const p = this.pts[this.hover ?? n - 1];
+    if (this.hover !== null) this.plot.append(svg('line', { x1: x(p.round), x2: x(p.round), y1: TOP, y2: H - B, class: 'cross' }));
+    this.plot.append(svg('circle', { cx: x(p.round), cy: y(p.avg), r: 4.5, class: 'dot' }));
+    this.tip.textContent = `Round ${p.round}: average ${p.avg.toFixed(1)}, this round ${p.score.toFixed(1)}. Higher is better within one lesson.`;
   }
 }
-const H = 170, L = 38, B = 22, MIN = 12;
 function nice(x: number) { const p = 10 ** Math.floor(Math.log10(x)), f = x / p; return p * (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10); }

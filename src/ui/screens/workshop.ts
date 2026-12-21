@@ -8,7 +8,7 @@ import { RULES } from '../../core/rules.ts';
 import { store } from '../../store/index.ts';
 import { ask, fill, h, message, segmented, toast } from '../dom.ts';
 import { heading } from '../portrait.ts';
-import { massProblem, motorsOf, PAINT, paintOf, SIZE_NAME, slotName } from '../robot-info.ts';
+import { massProblem, motorsOf, PAINT, paintOf, SIZE_NAME, slotName, untrainedNote } from '../robot-info.ts';
 import type { Screen } from '../screen.ts';
 import { Dohyo, RobotMeshes, Stage } from '../stage.ts';
 import { missing, robotHeader } from '../widgets.ts';
@@ -160,7 +160,7 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
   }
   /** What the edits mean for what the robot has learned. */
   function brainNote(b: Brain | null): string | null {
-    if (!b) return 'This robot has not been trained yet.';
+    if (!b) return saved.outdated ? untrainedNote(saved) : 'This robot has not been trained yet.';
     if (!changed()) return null;
     const ids = motorsOf(design).map(m => m.id), fresh = ids.filter(m => !b.motors.includes(m)).length;
     if (fresh === ids.length && ids.length) return 'All its motors are new, so it has to learn from scratch.';

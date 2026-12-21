@@ -1,11 +1,18 @@
 import { START_ELO, updateElo } from '../core/elo.ts';
 import { loadHouse } from './house-robots.ts';
-import type { MatchInput, MatchRecord, MatchSide, Rating, RobotPatch, RobotRecord, RobotStore } from './types.ts';
+import { brainProblem } from './transfer.ts';
+import type { MatchInput, MatchRecord, MatchSide, Rating, ReplayData, RobotPatch, RobotRecord, RobotStore } from './types.ts';
 
 const done = <T>(r: IDBRequest<T>) => new Promise<T>((ok, fail) => { r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error); });
 const committed = (t: IDBTransaction) => new Promise<void>((ok, fail) => { t.oncomplete = () => ok(); t.onabort = () => fail(t.error ?? new Error('Could not save.')); });
 const FRESH: Rating = { elo: START_ELO, wins: 0, losses: 0, draws: 0, matches: 0 };
 type HouseRating = Rating & { id: string };
+type StoredReplay = ReplayData & { id: string; at: number };
+/** Replays carry two brains each, so only the newest are kept. Results stay forever. */
+const KEEP_REPLAYS = 30;
+
+/** Training saved by another version of the game may not fit any more. Such a robot counts as untrained. */
+function readable(r: RobotRecord): RobotRecord { return r.brain && brainProblem(r.brain) ? { ...r, brain: null, outdated: true } : r; }
 
 /** Keeps everything in this browser. `robots` holds the player's own; `house` only the ratings house robots earned here. */
 export class IdbStore implements RobotStore {
@@ -13,13 +20,21 @@ export class IdbStore implements RobotStore {
   private house: Promise<RobotRecord[]>;
 
   constructor(name = 'servo-sumo') {
-    const req = indexedDB.open(name, 1);
-    req.onupgradeneeded = () => {
-      req.result.createObjectStore('robots', { keyPath: 'id' });
-      req.result.createObjectStore('house', { keyPath: 'id' });
-      req.result.createObjectStore('matches', { keyPath: 'id' }).createIndex('at', 'at');
+    const req = indexedDB.open(name, 2);
+    req.onupgradeneeded = e => {
+      const db = req.result;
+      if (e.oldVersion < 1) {
+        db.createObjectStore('robots', { keyPath: 'id' });
+        db.createObjectStore('house', { keyPath: 'id' });
+        db.createObjectStore('matches', { keyPath: 'id' }).createIndex('at', 'at');
+      }
+      if (e.oldVersion < 2) db.createObjectStore('replays', { keyPath: 'id' }).createIndex('at', 'at');
     };
-    this.db = done(req);
+    this.db = new Promise((ok, fail) => {
+      req.onsuccess = () => { req.result.onversionchange = () => req.result.close(); ok(req.result); };
+      req.onerror = () => fail(req.error);
+      req.onblocked = () => fail(new Error('An older version of the game is open in another tab. Close that tab, then reload this one.'));
+    });
     this.house = loadHouse();
   }
 
@@ -27,7 +42,7 @@ export class IdbStore implements RobotStore {
     const [db, house] = await Promise.all([this.db, this.house]), t = db.transaction(['robots', 'house']);
     const [mine, rated] = await Promise.all([done<RobotRecord[]>(t.objectStore('robots').getAll()), done<HouseRating[]>(t.objectStore('house').getAll())]);
     const by = new Map(rated.map(r => [r.id, r]));
-    return [...mine.sort((a, b) => a.createdAt - b.createdAt), ...house.map(h => ({ ...h, ...by.get(h.id) }))];
+    return [...mine.map(readable).sort((a, b) => a.createdAt - b.createdAt), ...house.map(h => ({ ...h, ...by.get(h.id) }))];
   }
   async robot(id: string) { return (await this.robots()).find(r => r.id === id) ?? null; }
 
@@ -47,7 +62,7 @@ export class IdbStore implements RobotStore {
     const rec = { ...old, ...patch, updatedAt: Date.now() };
     s.put(rec);
     await end;
-    return rec;
+    return readable(rec);
   }
 
   async remove(id: string) {
@@ -57,17 +72,24 @@ export class IdbStore implements RobotStore {
   }
 
   async matches(limit = 50): Promise<MatchRecord[]> {
-    const t = (await this.db).transaction('matches'), out: MatchRecord[] = [];
+    const t = (await this.db).transaction(['matches', 'replays']), out: MatchRecord[] = [];
+    const kept = new Set(await done(t.objectStore('replays').getAllKeys()));
     return new Promise((ok, fail) => {
       const r = t.objectStore('matches').index('at').openCursor(null, 'prev');
       r.onerror = () => fail(r.error);
-      r.onsuccess = () => { const c = r.result; if (!c || out.length >= limit) ok(out); else { out.push(c.value); c.continue(); } };
+      r.onsuccess = () => { const c = r.result; if (!c || out.length >= limit) ok(out); else { out.push({ ...c.value, replayable: kept.has(c.value.id) }); c.continue(); } };
     });
+  }
+
+  async replay(id: string) {
+    const t = (await this.db).transaction(['matches', 'replays']);
+    const [match, data] = await Promise.all([done<MatchRecord | undefined>(t.objectStore('matches').get(id)), done<StoredReplay | undefined>(t.objectStore('replays').get(id))]);
+    return match && data ? { match, data: { fighters: data.fighters, rules: data.rules } } : null;
   }
 
   async recordMatch(m: MatchInput): Promise<MatchRecord> {
     const [db, house] = await Promise.all([this.db, this.house]);
-    const t = db.transaction(['robots', 'house', 'matches'], 'readwrite'), end = committed(t), ms = t.objectStore('matches');
+    const t = db.transaction(['robots', 'house', 'matches', 'replays'], 'readwrite'), end = committed(t), ms = t.objectStore('matches');
     const seen = await done<MatchRecord | undefined>(ms.get(m.id));
     if (seen) return seen;
     const sides = await Promise.all(m.robots.map(async id => {
@@ -92,6 +114,11 @@ export class IdbStore implements RobotStore {
     const side = (s: NonNullable<typeof a>, i: number): MatchSide => ({ id: s.id, name: s.name, eloBefore: s.base.elo, eloAfter: next[i] });
     const rec: MatchRecord = { id: m.id, at: Date.now(), seed: m.seed, ranked: counts, sides: [side(a, 0), side(b, 1)], winner: m.winner, reason: m.reason, time: m.time };
     ms.put(rec);
+    const replays = t.objectStore('replays');
+    replays.put({ id: m.id, at: rec.at, fighters: m.fighters, rules: m.rules } satisfies StoredReplay);
+    let seenReplays = 0;
+    const old = replays.index('at').openCursor(null, 'prev');
+    old.onsuccess = () => { const c = old.result; if (!c) return; if (++seenReplays > KEEP_REPLAYS) c.delete(); c.continue(); };
     await end;
     return rec;
   }

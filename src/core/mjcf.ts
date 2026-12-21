@@ -31,7 +31,9 @@ export function slotPose(n: PartNode, s: SlotName): { pos: [number, number, numb
   }
 }
 const SEG_GAP = 0.015;
-const GRIP = 'friction="1.1 .01 .001"', BELLY = 'friction=".9 .01 .001"', SLICK = 'friction=".05 .005 .0001"', BODY = 'friction=".3 .005 .0001"';
+/** Grip is the main balance lever: wheels are fast and easy to train, so feet and bellies hold the floor better.
+ * Small wheels are cheap and low but slip first; see docs/balance.md. */
+const FOOT = 'friction="1.5 .01 .001"', BELLY = 'friction="1.1 .01 .001"', SLICK = 'friction=".05 .005 .0001"', BODY = 'friction=".3 .005 .0001"';
 
 /**
  * Builds one robot. `side` decides names and collision bits: a robot's parts never collide with each other, only with
@@ -74,7 +76,7 @@ export function robotXml(d: Design, side: 'a' | 'b'): RobotXml {
         const left = !(slot === 'fr' || slot === 'br' || slot === 'right');
         const j = spin(path, 'roll', pick(n, [16, 18, 20]), pick(n, [.5, .6, .7]));
         return `<body pos="${f(w + .006, 0, -.012)}"><joint name="${j}" axis="${left ? 1 : -1} 0 0" armature=".0008" damping=".002"/>`
-          + g('rubber', `type="cylinder" size="${f(r, w)}" euler="0 90 0" mass="${pick(n, [.12, .16, .22])}" ${GRIP}`) + '</body>';
+          + g('rubber', `type="cylinder" size="${f(r, w)}" euler="0 90 0" mass="${pick(n, [.12, .16, .22])}" friction="${pick(n, [.6, .8, .95])} .01 .001"`) + '</body>';
       }
       case 'leg': {
         const L = pick(n, [.07, .09, .115]), out = L * .7;
@@ -84,7 +86,7 @@ export function robotXml(d: Design, side: 'a' | 'b'): RobotXml {
         const knee = servo(path, 'lift', -55 * deg, 55 * deg, pick(n, [2.2, 2.8, 3.6]), pick(n, [14, 18, 24]));
         return upper + `<body pos="${f(out, 0, 0)}"><joint name="${knee}" axis="0 -1 0" range="-55 55" armature=".003" damping=".04"/>`
           + `<geom name="${side}|${path}|limb" ${col} type="capsule" size=".011" fromto="0 0 0 .012 0 ${f(-L)}" mass="${pick(n, [.04, .05, .07])}" ${BODY}/>`
-          + g('rubber', `type="sphere" size=".018" pos="${f(.012, 0, -L)}" mass=".03" ${GRIP}`) + '</body>';
+          + g('rubber', `type="sphere" size=".018" pos="${f(.012, 0, -L)}" mass=".03" ${FOOT}`) + '</body>';
       }
       case 'flipper': {
         const L = pick(n, [.05, .065, .085]), w = pick(n, [.04, .055, .07]);

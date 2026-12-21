@@ -35,6 +35,13 @@ async function create(page: Page, name: string, from: string) {
   await page.getByLabel('Name').press('Enter');
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
 }
+async function train(page: Page, rounds: number) {
+  const count = page.getByTestId('rounds'), before = Number(await count.textContent());
+  await page.getByRole('button', { name: 'Start training' }).click();
+  await expect.poll(async () => Number(await count.textContent()), { timeout: 120_000 }).toBeGreaterThanOrEqual(before + rounds);
+  await page.getByRole('button', { name: 'Stop training' }).click();
+  await expect(page.getByRole('button', { name: 'Save training' })).toBeVisible();
+}
 const toGarage = async (page: Page) => { await page.getByRole('link', { name: 'Garage' }).click(); await expect(page.getByRole('heading', { name: 'Your stable' })).toBeVisible(); };
 
 test('build, train, fight, and find everything again after a reload', async ({ page }) => {
@@ -106,6 +113,106 @@ test('friendly fights leave ratings alone', async ({ page }) => {
   await toGarage(page);
   await expect(card(page, 'Pal').locator('.facts')).toContainText('0-0-0');
   expect(await elo(page, 'Pal')).toBe(START_ELO);
+});
+
+test('a fight can be watched again, and from history after more training, without touching Elo', async ({ page }) => {
+  await create(page, 'Star', 'dozer');
+  await page.getByRole('link', { name: 'Fight', exact: true }).click();
+  await page.getByRole('button', { name: 'Start the fight' }).click();
+  await page.locator('.stage').click({ position: { x: 20, y: 300 } });
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeVisible();
+  await page.getByRole('radio', { name: 'Follow' }).check();
+  await page.getByRole('button', { name: 'Skip to the result' }).click();
+  const title = await page.locator('.result h2').textContent();
+  await page.getByRole('button', { name: 'Watch again' }).click();
+  await expect(page.getByText('No Elo changes')).toBeVisible();
+  await page.getByRole('button', { name: 'Skip to the result' }).click();
+  await expect(page.locator('.result h2')).toHaveText(title!);
+  await expect(page.locator('.result [role=alert]')).toHaveCount(0);
+
+  // Change the robot: the stored fight must not care.
+  await page.getByRole('link', { name: 'Train Star' }).click();
+  await train(page, 1);
+  await page.getByRole('button', { name: 'Save training' }).click();
+  await expect(page.getByText(/^Saved\. Star/)).toBeVisible();
+  await toGarage(page);
+  const before = await elo(page, 'Star');
+  await page.reload();
+  await page.getByRole('link', { name: 'Leaderboard' }).click();
+  await page.getByRole('link', { name: /^Replay Star/ }).click();
+  await page.getByRole('button', { name: 'Skip to the result' }).click();
+  await expect(page.locator('.result h2')).toHaveText(title!);
+  await expect(page.locator('.result [role=alert]')).toHaveCount(0);
+  await toGarage(page);
+  expect(await elo(page, 'Star')).toBe(before);
+  await page.goto('/#/leaderboard');
+  await expect(page.locator('.history li')).toHaveCount(1);
+});
+
+test('earlier rounds can be played back during and after training', async ({ page }) => {
+  await create(page, 'Student', 'zippy');
+  await page.getByRole('link', { name: 'Train', exact: true }).click();
+  await page.getByRole('radio', { name: /^Move/ }).check();
+  const badge = page.getByTestId('watching'), slider = page.getByRole('slider', { name: 'Round to watch' });
+  await expect(slider).toBeDisabled();
+  await page.getByRole('button', { name: 'Start training' }).click();
+  await expect(page.getByTestId('rounds')).toHaveText('52', { timeout: 60_000 });
+  await expect(badge).toContainText('Live');
+  await slider.focus();
+  await page.keyboard.press('Home');
+  await expect(badge).toContainText('Looking back: round 50 of');
+  const rounds = Number(await page.getByTestId('rounds').textContent());
+  await expect.poll(async () => Number(await page.getByTestId('rounds').textContent()), { timeout: 60_000 }).toBeGreaterThan(rounds);
+  await expect(badge).toContainText('Looking back: round 50 of');
+  await page.keyboard.press('ArrowRight');
+  await expect(badge).toContainText('Looking back: round 51 of');
+  await page.getByRole('button', { name: 'Back to live' }).click();
+  await expect(badge).toContainText('Live');
+  await page.getByRole('button', { name: 'Stop training' }).click();
+  await slider.press('ArrowLeft');
+  await expect(badge).toContainText('Looking back');
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await expect(badge).toContainText('Newest: round 50');
+  await page.getByRole('button', { name: 'Turn view off' }).click();
+  await expect(page.locator('.stage')).toBeHidden();
+});
+
+test('sparring partners: all, none, several and its past self', async ({ page }) => {
+  await create(page, 'Loner', 'zippy');
+  await page.getByRole('link', { name: 'Train', exact: true }).click();
+  const start = page.getByRole('button', { name: 'Start training' }), picked = page.getByTestId('picked');
+  await page.getByRole('button', { name: 'None partners' }).click();
+  await expect(picked).toHaveText(/^0 of/);
+  await expect(start).toBeDisabled();
+  await expect(page.getByText('Choose at least one sparring partner first.')).toBeVisible();
+  await page.getByRole('checkbox', { name: /Its past self/ }).check();
+  await page.getByRole('checkbox', { name: /^Dozer/ }).check();
+  await expect(picked).toHaveText(/^2 of/);
+  await page.getByLabel('Watch it against').selectOption('past');
+  await expect(page.getByTestId('watching')).toContainText('against Its past self');
+  await train(page, 1);
+  await page.getByRole('button', { name: 'All partners' }).click();
+  await expect(picked).toHaveText(/^(\d+) of \1 /);
+});
+
+test('training from an older version counts as none', async ({ page }) => {
+  await create(page, 'Relic', 'dozer');
+  await page.evaluate(() => new Promise<void>((ok, fail) => {
+    const open = indexedDB.open('servo-sumo');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const t = open.result.transaction('robots', 'readwrite'), s = t.objectStore('robots'), all = s.getAll();
+      all.onsuccess = () => { const r = all.result[0]; r.brain.theta.length -= 40; s.put(r); };
+      t.oncomplete = () => { open.result.close(); ok(); };
+    };
+  }));
+  await toGarage(page);
+  await expect(card(page, 'Relic')).toContainText('older version of the game');
+  await page.getByRole('link', { name: 'Fight Relic' }).click();
+  await expect(page.getByRole('button', { name: 'Start the fight' })).toBeDisabled();
+  await page.getByRole('link', { name: 'Train Relic' }).click();
+  await expect(page.getByRole('button', { name: 'Start training' })).toBeEnabled();
 });
 
 test('export and import, and refuse damaged files', async ({ page }) => {

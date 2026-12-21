@@ -31,7 +31,8 @@ export async function leaderboardScreen(): Promise<Screen> {
         const names: [string, string] = [m.sides[0].name, m.sides[1].name];
         const side = (i: 0 | 1) => h('span', { class: m.winner === i ? 'won' : '' }, h('b', {}, names[i]), m.ranked ? h('small', {}, delta(m.sides[i])) : null);
         return h('li', {}, h('div', { class: 'pair' }, side(0), h('span', { class: 'vs' }, 'against'), side(1)), h('p', {}, resultText(m, names)),
-          h('p', { class: 'quiet' }, m.ranked ? 'Ranked' : 'Friendly', ', ', h('time', { datetime: new Date(m.at).toISOString() }, new Date(m.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }))));
+          h('p', { class: 'quiet' }, m.ranked ? 'Ranked' : 'Friendly', ', ', h('time', { datetime: new Date(m.at).toISOString() }, new Date(m.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }))),
+          m.replayable ? h('a', { class: 'btn', href: `#/replay/${m.id}`, 'aria-label': `Replay ${names[0]} against ${names[1]}` }, 'Replay') : h('span', {}));
       })) : h('p', { class: 'quiet' }, 'Fights you run in the arena are listed here.')),
   };
 }

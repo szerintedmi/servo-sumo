@@ -33,6 +33,7 @@ if (a.report) {
   process.exit();
 }
 
+if (!Number.isInteger(+(a.seed ?? 1))) throw new Error(`--seed must be a whole number, got "${a.seed}"`);
 const mj = await loadPhysics(), rules = rulesFrom(a), rng = new Rng(+(a.seed ?? 1) * 7717), file = load(a.in ?? 'public/house-brains.json');
 const field = await Promise.all(HOUSE.map(async h => ({ id: h.id, design: h.design, brain: await brainFor(file, h.id) })));
 

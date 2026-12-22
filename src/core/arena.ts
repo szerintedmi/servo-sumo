@@ -1,4 +1,5 @@
 import type { Design } from './design.ts';
+import { Math } from './math.ts';
 import { crateXml, type Motor, type RobotXml, robotXml, worldXml } from './mjcf.ts';
 import type { Mujoco } from './physics.ts';
 import { BASE_OBS, type Policy } from './policy.ts';

@@ -1,3 +1,4 @@
+import { Math } from './math.ts';
 import type { Motor } from './mjcf.ts';
 import { CONTROL_DT } from './rules.ts';
 import { Rng } from './rng.ts';

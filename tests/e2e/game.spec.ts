@@ -47,10 +47,10 @@ const toGarage = async (page: Page) => { await page.getByRole('link', { name: 'G
 test('build, train, fight, and find everything again after a reload', async ({ page }) => {
   await create(page, 'Tester', 'dozer');
   await page.locator('[data-path="fl"]').click();
-  await page.getByRole('radio', { name: /Medium/ }).check();
-  await expect(page.locator('[data-path="fr"]')).toContainText('Medium');
-  await page.locator('[data-path="back"]').click();
-  await page.locator('[data-part="plate"]').click();
+  await page.getByRole('radio', { name: /Large/ }).check();
+  await expect(page.locator('[data-path="fr"]')).toContainText('Large');
+  await page.locator('[data-path="top"]').click();
+  await page.locator('[data-part="armour"]').click();
   await page.getByRole('button', { name: 'Save robot' }).click();
   await expect(page.getByText(/Saved Tester/)).toBeVisible();
 
@@ -83,7 +83,7 @@ test('build, train, fight, and find everything again after a reload', async ({ p
   await expect(card(page, 'Tester')).toContainText(`${after} rounds`);
   await expect(card(page, 'Tester').locator('.facts')).toContainText(/1-0-0|0-1-0|0-0-1/);
   await page.getByRole('link', { name: 'Build Tester' }).click();
-  await expect(page.locator('[data-path="back"]')).toContainText('Plate');
+  await expect(page.locator('[data-path="top"]')).toContainText('Armour');
 });
 
 test('leaving a ranked fight still counts it, once', async ({ page }) => {
@@ -196,6 +196,35 @@ test('sparring partners: all, none, several and its past self', async ({ page })
   await expect(picked).toHaveText(/^(\d+) of \1 /);
 });
 
+test('parts that break off are listed, and are back when the fight starts over', async ({ page }) => {
+  await create(page, 'Fragile', 'dozer');
+  await page.getByRole('link', { name: 'Fight', exact: true }).click();
+  await page.getByRole('button', { name: 'Start the fight' }).click();
+  await page.getByRole('button', { name: 'Skip to the result' }).click();
+  await expect(page.locator('.result h2')).toBeVisible();
+  // A real fight may break nothing. This turns the stored one into glass robots in a ring so small that they start out overlapping.
+  await page.evaluate(() => new Promise<void>((ok, fail) => {
+    const open = indexedDB.open('servo-sumo');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const t = open.result.transaction('replays', 'readwrite'), s = t.objectStore('replays'), all = s.getAll();
+      all.onsuccess = () => { const r = all.result[0]; r.rules = { ...r.rules, breakForce: 1, ringRadius: .2 }; r.fighters[1] = r.fighters[0]; s.put(r); };
+      t.oncomplete = () => { open.result.close(); ok(); };
+    };
+  }));
+  await page.getByRole('link', { name: 'Leaderboard' }).click();
+  await page.getByRole('link', { name: /^Replay Fragile/ }).click();
+  const lost = page.locator('.lost').filter({ hasText: 'Lost: ' }), skip = page.getByRole('button', { name: 'Skip to the result' });
+  await skip.click();
+  await expect(lost.first()).toContainText(/(wheel|armour)/);
+  const all = await lost.allTextContents();
+  // In one go, so that the fight cannot get anywhere before it is paused.
+  await page.evaluate(() => { for (const t of ['Watch again', 'Pause']) [...document.querySelectorAll('button')].find(b => b.textContent === t)!.click(); });
+  await expect(lost).toHaveCount(0);
+  await skip.click();
+  await expect.poll(() => lost.allTextContents()).toEqual(all);
+});
+
 test('training from an older version counts as none', async ({ page }) => {
   await create(page, 'Relic', 'dozer');
   await page.evaluate(() => new Promise<void>((ok, fail) => {
@@ -238,7 +267,7 @@ test('export and import, and refuse damaged files', async ({ page }) => {
     [{ ...robot, brain: { ...robot.brain, theta: robot.brain.theta.slice(1) } }, /wrong length/],
     [{ ...robot, brain: { ...robot.brain, theta: robot.brain.theta.map((x: number, i: number) => (i ? x : null)) } }, /invalid numbers/],
     [{ ...robot, design: { root: { type: 'core', size: 'm', slots: { front: { type: 'constructor', size: 'm' } } } } }, /does not know/],
-    [{ ...robot, design: { root: { type: 'core', size: 'm', slots: { front: { type: 'wheel', size: 'm' } } } } }, /can't go in/],
+    [{ ...robot, design: { root: { type: 'core', size: 'm', slots: { front: { type: 'core', size: 'm' } } } } }, /can't go in/],
     ['nonsense', /not a robot file/],
   ];
   for (const [bad, why] of broken) {

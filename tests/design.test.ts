@@ -20,9 +20,9 @@ describe('validateDesign', () => {
     expect(errors(core({ fl: wheel, fr: wheel }), { ...SIMPLE_RULES, maxMotors: 1 })).toMatch(/motors/);
   });
 
-  it('rejects a part in the wrong slot or in a slot its parent lacks', () => {
-    expect(errors(core({ top: wheel }))).toMatch(/can't go/);
-    expect(errors(core({ left: wheel }))).toMatch(/no left slot/);
+  it('takes any part in any slot, but not in a slot its parent lacks', () => {
+    for (const slot of ['front', 'back', 'top', 'fl', 'left'] as const) for (const type of ['hammer', 'spinner', 'wheel', 'leg', 'skid'] as const) expect(errors(core({ bl: wheel, [slot]: { type, size: 's' } })), `${type} ${slot}`).toBe('');
+    expect(errors(core({ fl: { ...wheel, slots: { left: wheel } } }))).toMatch(/no left slot/);
   });
 
   it('rejects unknown parts and sizes', () => {
@@ -31,7 +31,7 @@ describe('validateDesign', () => {
   });
 
   it('rejects a robot without motors', () => {
-    expect(errors(core({ front: { type: 'plate', size: 's' } }))).toMatch(/at least one motor/);
+    expect(errors(core({ front: { type: 'armour', size: 's' } }))).toMatch(/at least one motor/);
   });
 
   it('rejects a non-core root and a second core', () => {

@@ -1,16 +1,22 @@
-import type { Design } from './design.ts';
+import { type Design, PARTS, walk } from './design.ts';
+import { Math } from './math.ts';
 import { crateXml, type Motor, type RobotXml, robotXml, worldXml } from './mjcf.ts';
 import type { Mujoco } from './physics.ts';
 import { BASE_OBS, type Policy } from './policy.ts';
 import { Rng } from './rng.ts';
-import { CONTROL_DT, CONTROL_STEPS, RULES, type Rules } from './rules.ts';
+import { CONTROL_DT, CONTROL_STEPS, DT, RULES, type Rules } from './rules.ts';
 
 export type Side = 0 | 1;
 /** Who stands opposite robot A: another robot, a crate to push, or nobody (movement drills chase `target` instead). */
 export type Opponent = { kind: 'robot'; design: Design } | { kind: 'crate'; mass: number } | { kind: 'none' };
 export interface Outcome { winner: Side | null; reason: 'ring-out' | 'time' | 'glitch'; time: number }
 
-interface Bot { qpos: number; qvel: number; motors: Motor[]; ctrl: number; jq: number[]; jv: number[]; geoms: number[]; x: number; y: number; z: number; vx: number; vy: number; cos: number; sin: number; up: number }
+/** A part that fell off, with everything attached to it. */
+export interface Break { side: Side; path: string; time: number }
+
+/** One part that can break. `geoms` and `bodies` include everything attached to it; `touch` are its own contact sensors. */
+interface Piece { side: Side; path: string; tough: number; hurt: number; off: boolean; geoms: number[]; bodies: number[]; motors: number[]; touch: number[]; hit: number }
+interface Bot { /** Seconds into the current strike, for weapons that beat; 0 is ready. */ beat: number[]; off: boolean[]; intact: number; qpos: number; qvel: number; motors: Motor[]; ctrl: number; jq: number[]; jv: number[]; geoms: number[]; x: number; y: number; z: number; vx: number; vy: number; cos: number; sin: number; up: number }
 const GEOM = 5, JOINT = 3, SPHERE = 2, CAPSULE = 3, CYLINDER = 5, BOX = 6;
 
 /** One physics world with a ring and up to two robots. Rendering, matches and training all drive this class. */
@@ -20,10 +26,14 @@ export class Arena {
   readonly rules: Rules;
   time = 0;
   outcome: Outcome | null = null;
+  /** What has broken off so far, oldest first. */
+  breaks: Break[] = [];
   /** Stand-in opponent position for drills without an opponent. */
   target = { x: 0, y: 0 };
   private mj: Mujoco;
   private bots: Bot[];
+  private pieces: Piece[] = [];
+  private whole: { mass: Float64Array; inertia: Float64Array; contype: Int32Array; conaffinity: Int32Array; force: Float64Array };
 
   constructor(mj: Mujoco, a: Design, b: Opponent, rules: Rules = RULES) {
     this.mj = mj; this.rules = rules;
@@ -41,12 +51,69 @@ export class Arena {
       const body = model.jnt_bodyid[root] as number, start = ctrl;
       ctrl += r.motors.length;
       return {
-        qpos: model.jnt_qposadr[root], qvel: model.jnt_dofadr[root], motors: r.motors, ctrl: start,
+        beat: r.motors.map(() => 0), off: r.motors.map(() => false), intact: 1, qpos: model.jnt_qposadr[root], qvel: model.jnt_dofadr[root], motors: r.motors, ctrl: start,
         jq: r.motors.map(m => model.jnt_qposadr[joint(m.joint)]), jv: r.motors.map(m => model.jnt_dofadr[joint(m.joint)]),
         geoms: owner.flatMap((o, g) => (o === body ? [g] : [])),
         x: 0, y: 0, z: 0, vx: 0, vy: 0, cos: 1, sin: 0, up: 1,
       };
     });
+    this.whole = { mass: Float64Array.from(model.body_mass), inertia: Float64Array.from(model.body_inertia), contype: Int32Array.from(model.geom_contype), conaffinity: Int32Array.from(model.geom_conaffinity), force: Float64Array.from(model.actuator_forcerange) };
+    if (rules.breakForce !== null && b.kind === 'robot') this.findPieces([a, b.design], xml);
+  }
+
+  private findPieces(designs: Design[], xml: RobotXml[]) {
+    const names = Array.from({ length: this.model.ngeom }, (_, g) => this.geomName(g).split('|')), sensors = xml.flatMap(r => r.geoms);
+    designs.forEach((d, i) => walk(d, (n, path) => {
+      if (!path) return;
+      const under = (p: string) => p === path || p.startsWith(`${path}.`), bot = this.bots[i];
+      const geoms = names.flatMap(([s, p], g) => (s === 'ab'[i] && p !== undefined && under(p) ? [g] : []));
+      this.pieces.push({
+        side: i as Side, path, tough: PARTS[n.type].tough[n.size], hurt: 0, off: false, geoms, bodies: [...new Set(geoms.filter(g => names[g][2] !== 'bracket').map(g => this.model.geom_bodyid[g] as number))],
+        motors: bot.motors.flatMap((m, k) => (under(m.id.slice(0, m.id.lastIndexOf('.'))) ? [k] : [])),
+        touch: sensors.flatMap((g, k) => (g.startsWith(`${'ab'[i]}|${path}|`) ? [3 * k] : [])),
+        hit: PARTS[n.type].hit ?? 1,
+      });
+    }));
+  }
+
+  /** How worn a part is: 0 as new, 1 broken off. */
+  wear(side: Side, path: string): number {
+    const p = this.pieces.find(x => x.side === side && x.path === path);
+    return !p ? 0 : p.off ? 1 : Math.min(1, p.hurt / p.tough);
+  }
+  /** Adds up this physics step's hard hits. */
+  private feel() {
+    const s = this.data.sensordata, limit = this.rules.breakForce!;
+    const force = (p: Piece) => { let f = 0; for (const k of p.touch) f = Math.max(f, Math.abs(s[k])); return f; };
+    const weapons = this.pieces.filter(p => p.hit > 1 && !p.off).map(p => ({ p, f: force(p) })).filter(w => w.f > limit);
+    for (const p of this.pieces) {
+      const f = p.off ? 0 : force(p);
+      if (f <= limit) continue;
+      // Both sides of a touch feel the same force, which tells what a weapon struck.
+      const by = weapons.find(w => w.p.side !== p.side && Math.abs(w.f - f) < 1e-6 * f);
+      p.hurt += (f - limit) * DT * (by ? by.p.hit : 1);
+    }
+    for (const p of this.pieces) if (!p.off && p.hurt >= p.tough) this.snap(p);
+  }
+  /** Takes a part and all it carries out of the physics: no weight, no contact, no motor. */
+  private snap(p: Piece) {
+    const m = this.model, bot = this.bots[p.side];
+    for (const q of this.pieces) if (q.side === p.side && (q === p || q.path.startsWith(`${p.path}.`))) q.off = true;
+    for (const g of p.geoms) m.geom_contype[g] = m.geom_conaffinity[g] = 0;
+    // Not quite nothing: a joint must still have something to move.
+    for (const b of p.bodies) { m.body_mass[b] = 1e-3; for (let i = 0; i < 3; i++) m.body_inertia[3 * b + i] = 1e-6; }
+    for (const k of p.motors) { bot.off[k] = true; m.actuator_forcerange[2 * (bot.ctrl + k)] = m.actuator_forcerange[2 * (bot.ctrl + k) + 1] = 0; }
+    bot.intact = bot.off.filter(x => !x).length / Math.max(1, bot.off.length);
+    this.breaks.push({ side: p.side, path: p.path, time: this.time });
+  }
+  private mend() {
+    if (this.breaks.length) {
+      const m = this.model, w = this.whole;
+      m.body_mass.set(w.mass); m.body_inertia.set(w.inertia); m.geom_contype.set(w.contype); m.geom_conaffinity.set(w.conaffinity); m.actuator_forcerange.set(w.force);
+    }
+    this.breaks = [];
+    for (const p of this.pieces) { p.hurt = 0; p.off = false; }
+    for (const b of this.bots) { b.off.fill(false); b.beat.fill(0); b.intact = 1; }
   }
 
   dispose() { this.data.delete(); this.model.delete(); }
@@ -59,15 +126,16 @@ export class Arena {
     let m = 0; for (const b of ids) m += this.model.body_mass[b]; return m;
   }
 
-  /** Puts the robots on their marks. The start is random but mirrored, so neither side is favoured. */
-  reset(seed: number, distance?: number) {
+  /** Puts the robots on their marks. The start is random but mirrored, so neither side is favoured. Practice may move the pair `shift` metres off centre. */
+  reset(seed: number, distance?: number, shift = 0) {
     const rng = new Rng(seed), { mj, model, data } = this;
     mj.mj_resetData(model, data);
+    this.mend();
     this.time = 0; this.outcome = null;
-    const R = this.rules.ringRadius, a0 = rng.range(0, 2 * Math.PI), r = distance ?? rng.range(.4, .5) * R, twist = rng.range(-.6, .6);
+    const R = this.rules.ringRadius, a0 = rng.range(0, 2 * Math.PI), r = distance ?? rng.range(.4, .5) * R, twist = rng.range(-.6, .6), to = shift ? rng.range(0, 2 * Math.PI) : 0;
     this.bots.forEach((b, i) => {
       const ang = a0 + i * Math.PI, yaw = ang + Math.PI + twist, q = data.qpos;
-      q[b.qpos] = r * Math.cos(ang); q[b.qpos + 1] = r * Math.sin(ang); q[b.qpos + 2] = 1;
+      q[b.qpos] = r * Math.cos(ang) + shift * Math.cos(to); q[b.qpos + 1] = r * Math.sin(ang) + shift * Math.sin(to); q[b.qpos + 2] = 1;
       q[b.qpos + 3] = Math.cos(yaw / 2); q[b.qpos + 4] = 0; q[b.qpos + 5] = 0; q[b.qpos + 6] = Math.sin(yaw / 2);
     });
     mj.mj_forward(model, data);
@@ -131,11 +199,14 @@ export class Arena {
     out[k++] = Math.sin(p.phase); out[k++] = Math.cos(p.phase); out[k++] = Math.sin(2 * p.phase);
     // Stride times direction: lets a brain steer by lengthening strides on one side.
     for (const s of [Math.sin(p.phase), Math.cos(p.phase)]) { out[k++] = s * rx / dist; out[k++] = s * ry / dist; }
+    // How much of each robot's drive is gone.
+    out[k++] = 1 - b.intact; out[k++] = o ? 1 - o.intact : 0;
     if (k !== BASE_OBS) throw new Error('observation layout mismatch');
     for (let m = 0; m < b.motors.length; m++) {
-      const servo = b.motors[m].kind === 'servo';
-      out[k++] = servo ? q[b.jq[m]] : 0;
-      out[k++] = v[b.jv[m]] * (servo ? .1 : .05);
+      const { kind, hi } = b.motors[m];
+      // A missing motor reads as a position no working one can reach.
+      out[k++] = b.off[m] ? 3 : kind === 'servo' ? q[b.jq[m]] : kind === 'slide' ? q[b.jq[m]] / hi : 0;
+      out[k++] = b.off[m] ? 0 : v[b.jv[m]] * (kind === 'servo' ? .1 : kind === 'slide' ? .5 : .05);
     }
     for (let i = 0; i < k; i++) if (!(Math.abs(out[i]) < 5)) out[i] = out[i] > 0 ? 5 : out[i] < 0 ? -5 : 0;
   }
@@ -147,9 +218,19 @@ export class Arena {
     const c = data.ctrl;
     this.bots.forEach((bot, i) => {
       const p = ps[i];
-      bot.motors.forEach((m, k) => { const u = p ? p.act[k] : 0; c[bot.ctrl + k] = u >= 0 || m.kind === 'spin' ? u * m.hi : -u * m.lo; });
+      bot.motors.forEach((m, k) => {
+        const u = p ? p.act[k] : 0;
+        if (m.beat && p) {
+          // The brain only pulls the trigger. Once started, a strike is finished.
+          const [down, up] = m.beat, t = bot.beat[k];
+          c[bot.ctrl + k] = t < down && (t > 0 || u > 0) ? m.lo : m.hi;
+          bot.beat[k] = t > 0 || u > 0 ? (t + CONTROL_DT >= down + up ? 0 : t + CONTROL_DT) : 0;
+          return;
+        }
+        c[bot.ctrl + k] = u >= 0 || m.kind === 'spin' ? u * m.hi : -u * m.lo;
+      });
     });
-    for (let i = 0; i < CONTROL_STEPS; i++) mj.mj_step(model, data);
+    for (let i = 0; i < CONTROL_STEPS; i++) { mj.mj_step(model, data); if (this.pieces.length) this.feel(); }
     this.time += CONTROL_DT;
     this.sense();
     if (!this.outcome) this.outcome = this.judge();

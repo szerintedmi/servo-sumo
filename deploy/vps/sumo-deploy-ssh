@@ -1,0 +1,6 @@
+#!/bin/sh
+# All the GitHub Actions deploy key can do (authorized_keys: restrict,command="…"). Words are passed on without globbing;
+# sumo-deploy checks them. The registry token comes through on stdin.
+set -f
+# shellcheck disable=SC2086
+exec sudo -n /usr/local/bin/sumo-deploy $SSH_ORIGINAL_COMMAND

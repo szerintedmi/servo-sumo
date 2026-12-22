@@ -1,3 +1,5 @@
+import { Math } from './math.ts';
+
 /** Small seeded generator (mulberry32), so every match and training run can be replayed from its seed. */
 export class Rng {
   private s: number;

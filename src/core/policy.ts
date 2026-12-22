@@ -1,9 +1,10 @@
+import { Math } from './math.ts';
 import type { Motor } from './mjcf.ts';
 import { CONTROL_DT } from './rules.ts';
 import { Rng } from './rng.ts';
 
 /** Observation values every robot has, whatever its body; two more follow per motor. See Arena.observe. */
-export const BASE_OBS = 28;
+export const BASE_OBS = 30;
 export const HIDDEN = 16;
 
 /** A trained controller: small network weights plus the motors they belong to. Plain JSON. */

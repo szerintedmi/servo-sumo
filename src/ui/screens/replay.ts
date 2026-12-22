@@ -22,6 +22,6 @@ export async function replayScreen([id]: string[]): Promise<Screen> {
     console.warn('Cannot replay', e);
     return cannot('This replay is too old', `${names[0]} and ${names[1]} fought in an older version of the game, which can no longer be shown. The result still counts.`);
   }
-  const bout = showBout({ match, seed: rec.seed, result: rec, names, ids: [rec.sides[0].id, rec.sides[1].id], replay: true, panel: again => [h('div', { class: 'row' }, again, back())] });
+  const bout = showBout({ match, seed: rec.seed, result: rec, names, ids: [rec.sides[0].id, rec.sides[1].id], designs: [data.fighters[0].design, data.fighters[1].design], elos: [rec.sides[0].eloBefore, rec.sides[1].eloBefore], replay: true, panel: again => [h('div', { class: 'row' }, again, back())] });
   return { title: `Replay: ${names.join(' against ')}`, nav: 'leaderboard', el: h('div', { class: 'page arena' }, bout.el), dispose: () => bout.dispose() };
 }

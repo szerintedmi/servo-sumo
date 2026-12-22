@@ -4,3 +4,6 @@ dist
 test-results
 playwright-report
 *.log
+data
+*.env*
+!*.env.example

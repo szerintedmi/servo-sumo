@@ -1,0 +1,10 @@
+# Before OVH's own backup of the whole disk (03:00 UTC or later), which then holds a clean copy.
+[Unit]
+Description=Servo Sumo nightly database copy
+
+[Timer]
+OnCalendar=*-*-* 02:40:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

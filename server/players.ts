@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { moveTraining, revokeTraining } from './garage.ts';
 import { LIMITS } from './limits.ts';
 import type { ProviderId } from './oauth.ts';
 
@@ -24,7 +25,8 @@ export class Players {
   signIn(player: string, agent = false): string {
     const t = randomBytes(32).toString('base64url');
     if (agent) {
-      this.db.query('DELETE FROM sessions WHERE player_id = ? AND agent = 1').run(player);
+      // The agent with the old key may know the code for training, which would outlive the key.
+      if (this.db.query('DELETE FROM sessions WHERE player_id = ? AND agent = 1').run(player).changes) revokeTraining(this.db, player);
       // Something allowed before this key was made must not replace it.
       this.dropCodes(player);
     }
@@ -72,12 +74,14 @@ export class Players {
           this.db.query('UPDATE robots SET player_id = ? WHERE player_id = ?').run(known.player_id, guest.id);
           this.db.query('UPDATE fights SET player_id = ? WHERE player_id = ?').run(known.player_id, guest.id);
           // A player has one agent key. If both have one, the newer stays, as it would have replaced the other.
-          this.db.query(`DELETE FROM sessions WHERE agent = 1 AND player_id IN (?1, ?2) AND rowid NOT IN (
-            SELECT rowid FROM sessions WHERE agent = 1 AND player_id IN (?1, ?2) ORDER BY expires_at DESC, rowid DESC LIMIT 1)`).run(known.player_id, guest.id);
+          const dropped = this.db.query(`DELETE FROM sessions WHERE agent = 1 AND player_id IN (?1, ?2) AND rowid NOT IN (
+            SELECT rowid FROM sessions WHERE agent = 1 AND player_id IN (?1, ?2) ORDER BY expires_at DESC, rowid DESC LIMIT 1)`).run(known.player_id, guest.id).changes;
           this.db.query('UPDATE sessions SET player_id = ? WHERE player_id = ? AND agent = 1').run(known.player_id, guest.id);
           this.db.query('UPDATE apps SET player_id = ? WHERE player_id = ?').run(known.player_id, guest.id);
-          // What the account already has goes on: its copy of a robot, and its training.
-          for (const t of ['garage', 'trainings']) this.db.query(`UPDATE OR IGNORE ${t} SET player_id = ? WHERE player_id = ?`).run(known.player_id, guest.id);
+          // Of a robot that both have, the account's copy goes on.
+          this.db.query('UPDATE OR IGNORE garage SET player_id = ? WHERE player_id = ?').run(known.player_id, guest.id);
+          moveTraining(this.db, guest.id, known.player_id);
+          if (dropped) revokeTraining(this.db, known.player_id);
           this.db.query('DELETE FROM players WHERE id = ?').run(guest.id);
         }
         return known.player_id;

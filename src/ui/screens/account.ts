@@ -46,7 +46,7 @@ export async function accountScreen([step]: string[]): Promise<Screen> {
     try { await online.disconnect(a.id, p!.id); await drawApps(); toast(`${a.name} is disconnected.`); } catch (e) { toast(message(e), true); }
   }
   async function forget() {
-    if (await ask('Delete your account?', h('p', {}, 'Your player name, sign-in and robots on the leaderboard are deleted from the server. Results of past fights stay. Your garage is not touched.'), [{ value: '', label: 'Keep it' }, { value: 'ok', label: 'Delete', kind: 'danger' }]) !== 'ok') return;
+    if (await ask('Delete your account?', [h('p', {}, 'This deletes your player name, your sign-in and your robots on the leaderboard for good. Agents are disconnected, and the robots they built and trained for you on the server are deleted too.'), h('p', {}, 'Results of past fights stay, and so do the robots in this browser\'s garage.')], [{ value: '', label: 'Keep it' }, { value: 'ok', label: 'Delete', kind: 'danger' }]) !== 'ok') return;
     try { await online.forget(p!.id); } catch (e) { toast(message(e), true); return; }
     await refreshAccount();
     toast('Your account is deleted.');
@@ -61,6 +61,6 @@ export async function accountScreen([step]: string[]): Promise<Screen> {
         guest && me.providers.length ? h('button', { type: 'button', class: 'btn', onclick: () => void signIn() }, 'Sign in to keep your robots') : null),
       h('section', {}, h('h2', {}, 'Robots on the leaderboard'), robots),
       h('section', {}, h('h2', {}, 'Connected agents'), apps),
-      h('section', {}, h('h2', {}, 'Delete account'), h('p', {}, 'Removes you and your robots from the leaderboard for good.'), h('button', { type: 'button', class: 'btn danger', onclick: () => void forget() }, 'Delete account'))),
+      h('section', {}, h('h2', {}, 'Delete account'), h('p', {}, 'Removes you, your robots on the leaderboard and the robots your agents keep on the server for good. The garage in this browser stays.'), h('button', { type: 'button', class: 'btn danger', onclick: () => void forget() }, 'Delete account'))),
   };
 }

@@ -18,6 +18,26 @@ interface Course { plan: Plan; sparring: Fighter[]; options: Partial<EsOptions> 
 /** A round can take a minute on a slow computer. After this long without news, another one may take over. */
 const SILENT_MS = 180_000, TOKEN_MS = 86_400_000;
 
+const newToken = () => randomBytes(32).toString('base64url'), ACTIVE = "state IN ('queued', 'running')";
+
+/**
+ * Makes the player's training code worthless, for when an agent that may know it is disconnected. Nobody can tell which
+ * computer that agent uses, so whoever is training loses the job too. It waits, from its last checkpoint, for a new link.
+ */
+export function revokeTraining(db: Database, player: string) {
+  db.query(`UPDATE trainings SET token = ?, runner = NULL, round = CASE WHEN ${ACTIVE} THEN saved ELSE round END, state = CASE WHEN ${ACTIVE} THEN 'queued' ELSE state END WHERE player_id = ?`).run(newToken(), player);
+}
+/**
+ * Brings a guest's training into an account, after the robots. The account has room for one: one still under way counts for
+ * more than one that is over; otherwise the account's own stays. If the account kept its own copy of the robot, the training
+ * stays behind with the guest's, because it would replace what the account's copy has learned.
+ */
+export function moveTraining(db: Database, from: string, to: string) {
+  if (db.query('SELECT 1 FROM trainings t JOIN garage g ON g.player_id = t.player_id AND g.id = t.robot WHERE t.player_id = ?').get(from)) return;
+  db.query(`DELETE FROM trainings WHERE player_id = ?1 AND NOT ${ACTIVE} AND EXISTS (SELECT 1 FROM trainings WHERE player_id = ?2 AND ${ACTIVE})`).run(to, from);
+  db.query('UPDATE OR IGNORE trainings SET player_id = ? WHERE player_id = ?').run(to, from);
+}
+
 /** What agents connected over /mcp work with: robots, and the training that the player's own computer does for them. */
 export class Garage {
   constructor(private db: Database, private game: string) {}
@@ -53,14 +73,19 @@ export class Garage {
   start(player: string, robot: Kept, lesson: Lesson, course: Course) {
     if (this.busy(player)) throw new Problem('A training is already under way. Wait for it, or stop it first.');
     // The same code goes on working while somebody uses it, so an open page picks up the next training too.
-    const old = this.row(player), now = Date.now(), token = old && now - old.seen_at < TOKEN_MS ? old.token : randomBytes(32).toString('base64url');
+    const old = this.row(player), now = Date.now(), token = old && now - old.seen_at < TOKEN_MS ? old.token : newToken();
     this.db.query(`INSERT OR REPLACE INTO trainings (player_id, token, seen_at, id, robot, course, lesson, "of", drill, state, beat_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', 0)`)
       .run(player, token, now, randomUUID(), robot.id, JSON.stringify(course), lesson, course.plan.reduce((s, p) => s + p[1], 0), course.plan[0][0]);
   }
   status(player: string) {
-    const r = this.row(player);
+    const r = this.row(player), now = Date.now();
     if (!r) return null;
-    const waiting = r.state === 'queued' || (r.state === 'running' && Date.now() - r.beat_at > SILENT_MS);
+    const waiting = r.state === 'queued' || (r.state === 'running' && now - r.beat_at > SILENT_MS);
+    if (waiting) {
+      // The agent is about to pass the code on, so it must be good for a while. One that has expired is replaced.
+      if (now - r.seen_at >= TOKEN_MS) r.token = newToken();
+      this.db.query('UPDATE trainings SET token = ?, seen_at = ? WHERE player_id = ?').run(r.token, now, player);
+    }
     return { token: r.token, waiting, robot: this.find(player, r.robot)?.name ?? null, state: r.state, lesson: r.lesson, drill: r.drill, round: r.round, saved: r.saved, of: r.of, score: r.score, average: r.average, seconds: r.seconds, error: r.error };
   }
   stop(player: string) {
@@ -74,8 +99,10 @@ export class Garage {
     if (r) this.db.query('UPDATE trainings SET seen_at = ? WHERE player_id = ?').run(Date.now(), r.player_id);
     return r?.player_id ?? null;
   }
-  claim(player: string, runner: string): Claim {
+  /** `game`: what the runner was made for, if it knows. One for another game gets no job, and learns why from the answer. */
+  claim(player: string, runner: string, game?: unknown): Claim {
     const r = this.row(player), now = Date.now(), none = (busy = false) => ({ job: null, busy, game: this.game });
+    if (game !== undefined && game !== this.game) return none();
     if (!r || (r.state !== 'queued' && r.state !== 'running')) return none();
     if (r.state === 'running' && r.runner !== runner && now - r.beat_at < SILENT_MS) return none(true);
     const robot = this.find(player, r.robot);

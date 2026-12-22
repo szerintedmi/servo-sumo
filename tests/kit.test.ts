@@ -394,6 +394,11 @@ describe('training for an agent elsewhere', () => {
     expect(new Set(kept.map(k => k.round))).toEqual(new Set([3, 7]));
     expect(sent.at(-1).state).toBe('finished');
   });
+  it('names its game when it asks for work, and gives up if the server has another', async () => {
+    const asked: any[] = [];
+    await expect(run({ signal: new AbortController().signal, pool, game: 'old', begin() {}, lap() {}, end() {}, idle: () => true, async call(_, body) { asked.push(body); return { job: null, game: 'new' }; } })).rejects.toThrow(/updated/);
+    expect(asked).toMatchObject([{ game: 'old' }]);
+  });
   it('stops when told to, and hands the job back when it is closed', async () => {
     const told = await play(await course(), () => ({ go: false }));
     expect(told.ends).toEqual(['stopped']); expect(told.sent).toHaveLength(1);

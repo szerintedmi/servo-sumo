@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { revokeTraining } from './garage.ts';
 import type { Player } from './players.ts';
 import { Refused } from './ranked.ts';
 
@@ -107,7 +108,7 @@ export class Apps {
       case 'refresh_token': {
         const old = hash(form.get('refresh_token') ?? ''), now = Date.now(), g = this.db.query('SELECT * FROM apps WHERE (refresh = ?1 OR previous = ?1) AND client = ?2 AND refreshed_at > ?3').get(old, id, now - IDLE_MS) as Grant | null;
         // One that was already traded in may have been stolen, so nobody keeps access. Right after, it is two windows of one app.
-        if (g && g.refresh !== old && now - g.refreshed_at > 60_000) this.db.query('DELETE FROM apps WHERE id = ?').run(g.id);
+        if (g && g.refresh !== old && now - g.refreshed_at > 60_000) this.remove(g.player_id, g.id);
         if (!g || g.refresh !== old) throw new OAuthError('invalid_grant', 'This permission is no longer valid. Connect again.');
         const t = this.fresh();
         this.db.query('UPDATE apps SET access = ?, access_until = ?, refresh = ?, previous = ?, refreshed_at = ? WHERE id = ?').run(hash(t.access_token), now + ACCESS_MS, hash(t.refresh_token), old, now, g.id);
@@ -118,9 +119,17 @@ export class Apps {
   }
   private fresh() { return { access_token: secret(), token_type: 'Bearer', expires_in: ACCESS_MS / 1000, refresh_token: secret() }; }
 
-  who(token: string): Player | null {
-    return this.db.query('SELECT p.id, p.name FROM apps a JOIN players p ON p.id = a.player_id WHERE a.access = ? AND a.access_until > ?').get(hash(token), Date.now()) as Player | null;
+  /** `app`: the connection that the token belongs to. It stays the same when the token is renewed. */
+  who(token: string): (Player & { app: string }) | null {
+    return this.db.query('SELECT p.id, p.name, a.id AS app FROM apps a JOIN players p ON p.id = a.player_id WHERE a.access = ? AND a.access_until > ?').get(hash(token), Date.now()) as (Player & { app: string }) | null;
   }
+  connected(player: string, app: string): boolean { return !!this.db.query('SELECT 1 FROM apps WHERE id = ? AND player_id = ?').get(app, player); }
   list(player: string) { return this.db.query('SELECT id, name, host, created_at AS since FROM apps WHERE player_id = ? AND refreshed_at > ? ORDER BY created_at').all(player, Date.now() - IDLE_MS) as { id: string; name: string; host: string; since: number }[]; }
-  remove(player: string, id: string) { if (!this.db.query('DELETE FROM apps WHERE id = ? AND player_id = ?').run(id, player).changes) throw new Refused(404, 'That app is not connected any more.'); }
+  /** The app may still know the code for training, so that goes too. */
+  remove(player: string, id: string) {
+    this.db.transaction(() => {
+      if (!this.db.query('DELETE FROM apps WHERE id = ? AND player_id = ?').run(id, player).changes) throw new Refused(404, 'That app is not connected any more.');
+      revokeTraining(this.db, player);
+    })();
+  }
 }

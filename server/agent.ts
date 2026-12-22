@@ -29,7 +29,10 @@ const practised = new Map<string, { n: number; since: number }>(), practising = 
 
 /** One player's agent, for one request to /mcp. */
 export class Agent {
-  constructor(private s: Services, private me: Player) {}
+  /** `connected`: whether the player still lets this agent act for them. */
+  constructor(private s: Services, private me: Player, private connected: () => boolean) {}
+  /** After every wait, before anything is done or handed out in the player's name. */
+  private allowed() { if (!this.connected()) throw new Problem('Your user has disconnected this agent.'); }
   guide() { return this.s.guide(); }
 
   /** Any robot by name or id: a house robot, one from the garage, or one in the ranking. */
@@ -115,21 +118,24 @@ export class Agent {
     const sparring = plan.some(p => p[0] === 'spar') ? (await this.opponents(a.against)).map(({ design, brain }) => ({ design, brain })) : [];
     const options = Object.fromEntries(['pairs', 'episodes', 'sigma', 'lr'].flatMap(k => (a[k] === undefined ? [] : [[k, a[k]]])));
     // Read again: it may have changed while its opponents were weighed.
+    this.allowed();
     this.s.garage.start(this.me.id, this.s.garage.get(this.me.id, r.id), lesson, { plan, sparring, options });
     // A page that is still open takes it within a second or two. Then there is nothing for the player to do.
     for (let i = 0; i < 6 && this.s.garage.status(this.me.id)?.waiting; i++) await pause(500);
     return this.training();
   }
   async training(wait = 0) {
-    const until = Date.now() + wait * 1000;
+    const kit = await this.s.kit(), until = Date.now() + wait * 1000;
     let t = this.s.garage.status(this.me.id);
     while (t && !t.waiting && t.state === 'running' && Date.now() < until) { await pause(1000); t = this.s.garage.status(this.me.id); }
+    // The code for training is new after a disconnect, so that this agent does not know it. Nothing may wait between here and the answer.
+    this.allowed();
     if (!t) return { state: 'none', note: 'Nothing has been trained yet.' };
     const { token, waiting, saved, error, ...rest } = t;
     return {
       ...rest, saved_rounds: saved, ...(error && { error }),
       ...(waiting && {
-        state: 'waiting for a computer', open: `${this.s.origin}/#/run/${token}`, or_run: `npx -y ${await this.s.kit()} work ${token}`,
+        state: 'waiting for a computer', open: `${this.s.origin}/#/run/${token}`, or_run: `npx -y ${kit} work ${token}`,
         note: 'Training runs on your user\'s computer. If you can run commands there, run "or_run" in the background; it ends when the training is done. Otherwise give your user the link "open" and ask them to keep that page open. It also picks up later trainings. Then call training to follow it.',
       }),
     };
@@ -175,6 +181,7 @@ export class Agent {
       if (i) await pause(LIMITS.fightGapMs + 100);
       if (Date.now() - from > PATIENCE_MS) { out.push({ stopped: 'That took long. Call fight again for more.' }); break; }
       try {
+        this.allowed();
         const { match: m } = await this.s.ranked.fight(this.me.id, r.id, exportRobot(r as unknown as RobotRecord)), [me] = m.sides;
         out.push({ ...this.result(m, 0), elo: Math.round(me.eloAfter), change: Math.round(me.eloAfter - me.eloBefore) });
       } catch (e) { if (!i) throw e; out.push({ stopped: (e as Error).message }); break; }
@@ -188,7 +195,8 @@ export class Agent {
   ranking(top = 25) { return this.s.ranked.board(this.me.id).slice(0, top).map((r, i) => ({ rank: i + 1, ...this.view(r) })); }
   fights(ref?: string) {
     if (!ref) return this.s.ranked.recent().map(m => ({ fight: m.id, between: m.sides.map(s => s.name), winner: m.winner === null ? null : m.sides[m.winner].name, how: m.reason, watch: `${this.s.origin}/#/replay/${m.id}` }));
-    const id = UUID.test(ref) && this.s.ranked.fighter(ref) ? ref : this.ranked(this.s.garage.get(this.me.id, ref));
+    // A garage robot's own id can look like one from the ranking.
+    const own = this.s.garage.find(this.me.id, ref), id = own ? this.ranked(own) : HOUSE.find(h => h.id === slug(ref))?.id ?? (UUID.test(ref) ? ref : this.ranked(this.s.garage.get(this.me.id, ref)));
     return this.s.ranked.recent(id).map(m => this.result(m, m.sides[0].id === id ? 0 : 1));
   }
   private ranked(r: Kept): string {
@@ -226,6 +234,6 @@ export const TOOLS: Command<Agent>[] = [
   { name: 'practice', kind: 'reads', needs: ['name'], about: `Practice fights, changing nothing. Shows wins and losses per opponent, how they ended, and which parts broke off. At most ${LIMITS.practicePerDay} fights a day.`, args: { name: NAME, against: AGAINST, fights: { type: 'integer', description: 'Fights against each opponent. Default 4.', minimum: 1, maximum: 20 } }, run: (on, a) => on.practice(a.name, a.against, a.fights) },
   { name: 'fight', needs: ['name'], about: 'Ranked fights. The first one enters the robot in the ranking, later ones bring its entry up to date. Its name, design and brain become public, so ask your user first. The server picks an opponent near its rating. "opponent_id" can be used to practise or spar against that opponent.', args: { name: NAME, times: { type: 'integer', description: 'How many, one after another. Default 1.', minimum: 1, maximum: 10 } }, run: (on, a) => on.fight(a.name, a.times) },
   { name: 'ranking', kind: 'reads', about: 'The ranking, with the id of every robot.', args: local('ranking').args, run: async (on, a) => on.ranking(a.top) },
-  { name: 'fights', kind: 'reads', about: 'Recent ranked fights: everyone\'s, or those of one robot.', args: { name: { type: 'string', description: 'A robot in your garage, or the id of any robot in the ranking.' } }, run: async (on, a) => on.fights(a.name) },
+  { name: 'fights', kind: 'reads', about: 'Recent ranked fights: everyone\'s, or those of one robot.', args: { name: { type: 'string', description: 'A robot in your garage, a house robot, or the id of any robot in the ranking.' } }, run: async (on, a) => on.fights(a.name) },
   { name: 'retire', kind: 'removes', needs: ['id'], about: local('retire').about, args: local('retire').args, run: async (on, a) => on.retire(a.id) },
 ];

@@ -594,6 +594,119 @@ describe('agents at /mcp', () => {
     expect((await rpc(key, 'ping')).status).toBe(401);
     for (const t of ['apps', 'garage', 'trainings']) expect(db.query(`SELECT * FROM ${t}`).all()).toEqual([]);
   }, 20_000);
+  /** A robot and a training that waits. Skips the tool's short wait for an open page. */
+  async function waiting(key: string, name = 'Bot') {
+    await tool(key, 'build', { name, like: one.id });
+    return (await tool(key, 'train', { name, lesson: 'move', rounds: 5 })).open.split('/').at(-1) as string;
+  }
+  const link = async (key: string) => ((await tool(key, 'training')).open as string).split('/').at(-1)!;
+  test('a disconnected agent can no longer train, and the job waits for another', async () => {
+    const v = await guest(), one = await connect(v), two = await connect(v), code = await waiting(one.access_token), { job } = (await work(code, '', {})).body;
+    await v.json('DELETE', `/api/apps/${(await v.json('GET', '/api/apps')).body[0].id}`);
+    for (const path of ['', `/${job.id}`]) expect((await work(code, path, { round: 5, brain: job.brain })).status).toBe(401);
+    const next = await link(two.access_token);
+    expect(next).not.toBe(code);
+    expect((await work(next, '', {})).body.job.id).toBe(job.id);
+    // The same goes for a key that is replaced, and for an app whose old token turns up again.
+    await v.json('POST', '/api/key');
+    expect((await work(next, '', {})).status).toBe(200);
+    await v.json('POST', '/api/key');
+    expect((await work(next, '', {})).status).toBe(401);
+    const last = await link(two.access_token), renew = () => token({ grant_type: 'refresh_token', client_id: two.client_id, refresh_token: two.refresh_token });
+    await renew(); db.run('UPDATE apps SET refreshed_at = refreshed_at - 120000'); await renew();
+    expect((await work(last, '', {})).status).toBe(401);
+  }, 20_000);
+  test('a code withdrawn while a request is still arriving is worth nothing', async () => {
+    const v = await guest(), { access_token: key } = await connect(v), code = await waiting(key), { job } = (await work(code, '', {})).body;
+    const before = db.query('SELECT brain FROM garage').get();
+    // Sends the first half, lets the player disconnect the agent, then sends the rest.
+    const slow = async (code: string, path: string, body: object) => {
+      const text = JSON.stringify({ runner: 'pc', ...body }), gate = Promise.withResolvers<void>();
+      const stream = new ReadableStream({ async start(c) { c.enqueue(new TextEncoder().encode(text.slice(0, 5))); await gate.promise; c.enqueue(new TextEncoder().encode(text.slice(5))); c.close(); } });
+      const answer = app(new Request(`${ORIGIN}/api/work${path}`, { method: 'POST', headers: { authorization: `Bearer ${code}` }, body: stream }));
+      await Bun.sleep(20);
+      await v.json('DELETE', `/api/apps/${(await v.json('GET', '/api/apps')).body[0].id}`);
+      gate.resolve();
+      return (await answer).status;
+    };
+    expect(await slow(code, `/${job.id}`, { round: 5, brain: { ...job.brain, generations: 1 } })).toBe(401);
+    expect(db.query('SELECT brain FROM garage').get()).toEqual(before);
+    expect(await slow(await link((await connect(v)).access_token), '', {})).toBe(401);
+    expect(db.query('SELECT state, runner FROM trainings').get()).toEqual({ state: 'queued', runner: null });
+  }, 20_000);
+  test('an expired link is replaced when the agent asks again', async () => {
+    const { access_token: key } = await connect(await guest()), code = await waiting(key);
+    db.run('UPDATE trainings SET seen_at = seen_at - 90000000');
+    expect((await work(code, '', {})).status).toBe(401);
+    const next = await link(key);
+    expect(next).not.toBe(code);
+    expect(await link(key)).toBe(next);
+    expect((await work(next, '', {})).body.job.robot).toBe('Bot');
+  }, 20_000);
+  test('neither an outdated runner nor one that hung up takes the job', async () => {
+    const { access_token: key } = await connect(await guest()), code = await waiting(key);
+    expect((await work(code, '', { runner: 'old', game: 'game-0' })).body).toEqual({ job: null, busy: false, game: 'game-1' });
+    await tool(key, 'stop');
+    const server = Bun.serve({ port: 0, fetch: r => app(r) }), gone = new AbortController();
+    try {
+      const held = fetch(`${server.url}api/work`, { method: 'POST', signal: gone.signal, headers: { authorization: `Bearer ${code}` }, body: JSON.stringify({ runner: 'gone', wait: true }) }).catch(() => 'hung up');
+      await Bun.sleep(300); gone.abort(); expect(await held).toBe('hung up');
+      expect((await tool(key, 'train', { name: 'Bot', lesson: 'move', rounds: 5 })).state).toBe('waiting for a computer');
+      expect((await work(code, '', { runner: 'next', game: 'game-1' })).body.job.robot).toBe('Bot');
+    } finally { server.stop(true); }
+  }, 20_000);
+  test('signing in keeps the training that is under way', async () => {
+    for (const active of ['guest', 'account']) {
+      const account = await guest('Old'), v = await guest('Phone'), keys = { account: (await connect(account)).access_token, guest: (await connect(v)).access_token };
+      await account.signIn('google', active);
+      const codes = { account: await waiting(keys.account, 'Account Bot'), guest: await waiting(keys.guest, 'Guest Bot') };
+      await tool(keys[active === 'guest' ? 'account' : 'guest'], 'stop');
+      await v.signIn('google', active);
+      expect(await tool(keys.guest, 'training')).toMatchObject({ robot: active === 'guest' ? 'Guest Bot' : 'Account Bot', state: 'waiting for a computer' });
+      expect((await work(codes[active as 'guest' | 'account'], '', {})).body.job).toBeTruthy();
+      expect((await tool(keys.guest, 'robots')).garage).toHaveLength(2);
+    }
+  }, 30_000);
+  test('an agent that is disconnected while it waits gets no new link', async () => {
+    const v = await guest(), agent = await connect(v), other = await connect(v), code = await waiting(agent.access_token);
+    await work(code, '', {});
+    // Renewing its token is no disconnect, though the old one stops working.
+    const calm = tool(other.access_token, 'training', { wait: 2 });
+    await Bun.sleep(200); await token({ grant_type: 'refresh_token', client_id: other.client_id, refresh_token: other.refresh_token });
+    expect((await calm).state).toBe('running');
+    const drop = async (held: Promise<any>, act: () => Promise<unknown>) => { await Bun.sleep(300); await act(); const r = await held; expect(r.error).toMatch(/disconnected/); expect(JSON.stringify(r)).not.toContain('/run/'); };
+    const disconnect = async () => { for (const a of (await v.json('GET', '/api/apps')).body) await v.json('DELETE', `/api/apps/${a.id}`); };
+    await drop(tool(agent.access_token, 'training', { wait: 20 }), disconnect);
+    // While train waits for an open page.
+    const again = await connect(v);
+    await tool(again.access_token, 'stop');
+    await drop(tool(again.access_token, 'train', { name: 'Bot', lesson: 'move', rounds: 5 }), disconnect);
+    // With a key instead, which a new one replaces.
+    const { key } = (await v.json('POST', '/api/key')).body;
+    await work(await link(key), '', {});
+    await drop(tool(key, 'training', { wait: 20 }), () => v.json('POST', '/api/key'));
+  }, 30_000);
+  test('a guest\'s training never replaces what the account\'s copy of the robot has learned', async () => {
+    const account = await guest('Old'), v = await guest('Phone'), keys = { account: (await connect(account)).access_token, guest: (await connect(v)).access_token };
+    await account.signIn('google', 'p1');
+    for (const [who, key] of [[account, keys.account], [v, keys.guest]] as const) { await fight(who, 'web-1'); await tool(key, 'adopt', { id: (await mine(who))[0].id }); }
+    const had = (await tool(keys.account, 'robot', { name: 'Bot' })).rounds_trained;
+    // The guest's copy starts over, so its brain would be a loss.
+    await tool(keys.guest, 'build', { name: 'Bot', fresh: true });
+    const { open } = await tool(keys.guest, 'train', { name: 'Bot', lesson: 'move', rounds: 6 }), code = open.split('/').at(-1), { job } = (await work(code, '', {})).body;
+    await v.signIn('google', 'p1');
+    expect((await work(code, `/${job.id}`, { round: 6, brain: { ...job.brain, generations: 6 } })).status).toBe(401);
+    expect(await tool(keys.guest, 'training')).toMatchObject({ state: 'none' });
+    expect((await tool(keys.guest, 'robots')).garage).toMatchObject([{ id: 'web-1', rounds_trained: had }]);
+  }, 20_000);
+  test('fights can be looked up for every kind of robot', async () => {
+    const { access_token: key } = await connect(await guest());
+    await tool(key, 'build', { name: 'Bot', like: one.id });
+    const [f] = await tool(key, 'fight', { name: 'Bot' }), { garage: [own] } = await tool(key, 'robots');
+    // The first opponent is always a house robot, whose id is a word.
+    for (const [name, result] of [[f.opponent_id, 'loss'], ['Bot', 'win'], [own.id, 'win'], [own.ranked_id, 'win']]) expect(await tool(key, 'fights', { name })).toMatchObject([{ fight: f.fight, result }]);
+    expect((await tool(key, 'fights', { name: 'nobody' })).error).toMatch(/no "nobody"/);
+  });
   test('garage and practice have limits', async () => {
     const { access_token: key } = await connect(await guest());
     for (let i = 0; i < LIMITS.garage; i++) expect((await tool(key, 'build', { name: `R${i}`, like: one.id })).error).toBeUndefined();

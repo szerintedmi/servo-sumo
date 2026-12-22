@@ -38,9 +38,9 @@ export async function run(o: RunnerOptions): Promise<void> {
   let idle = false;
   while (!signal.aborted) {
     // Once there is nothing to do, the server holds this request until there is work, so a page in the background needs no timer, which browsers slow down.
-    const c = await call('', { wait: idle }, Infinity) as Claim;
+    const c = await call('', { wait: idle, game }, Infinity) as Claim;
     game ??= c.game;
-    // Learned under other physics, a brain would be worth little.
+    // Learned under other physics, a brain would be worth little. The server gives no job to a runner that names another game.
     if (c.game !== game) throw new Final('The game has been updated.');
     idle = !c.job;
     if (!c.job) { if (!o.idle(!!c.busy)) return; continue; }

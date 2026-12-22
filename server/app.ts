@@ -133,16 +133,19 @@ export function createApp({ db, ranked, physics, origin, keys, dist = 'dist', fe
 
   /** For the player's computer, which trains what their agent asked for. Its code opens nothing else. */
   async function work(req: Request, id?: string): Promise<Response> {
-    const token = bearer(req), player = token ? garage.worker(token) : null;
+    // Asked again after every wait, reading the request included: the code may have been withdrawn meanwhile.
+    const token = bearer(req), who = () => { const p = token && garage.worker(token); if (!p) throw new Refused(401, 'This training link has expired. Ask your agent for a new one.'); return p; };
     if (req.method !== 'POST') throw new Refused(404, 'There is nothing here.');
-    if (!player) throw new Refused(401, 'This training link has expired. Ask your agent for a new one.');
+    who();
     const v = await body(req), { runner } = v;
     if (typeof runner !== 'string' || !runner || runner.length > 64) throw new Refused(400, 'The request is not readable.');
-    if (id) return json(garage.report(player, id, v));
+    if (id) return json(garage.report(who(), id, v));
     // Held until there is something to do, for at most as long as proxies like.
     for (let i = 0; ; i++) {
-      const c = garage.claim(player, runner);
-      if (c.job || v.wait !== true || i >= 25 || req.signal.aborted) return json(c);
+      // Whoever hung up must not get the job, or nobody would do it.
+      if (req.signal.aborted) return new Response(null, { status: 499 });
+      const c = garage.claim(who(), runner, v.game);
+      if (c.job || v.wait !== true || i >= 25) return json(c);
       await new Promise(ok => setTimeout(ok, 1000));
     }
   }
@@ -150,13 +153,15 @@ export function createApp({ db, ranked, physics, origin, keys, dist = 'dist', fe
   /** /mcp, for agents that connect with nothing but this address. */
   async function mcp(req: Request): Promise<Response> {
     // Browsers name the page that asks. No other site has business here.
-    const from = req.headers.get('origin'), key = bearer(req), me = key ? apps.who(key) ?? players.who(key, true) : null;
+    const from = req.headers.get('origin'), key = bearer(req), app = key ? apps.who(key) : null, me = app ?? (key ? players.who(key, true) : null);
     if (from && from !== origin) throw new Refused(403, 'This request came from another site.');
     if (!me) return json({ error: 'Connect to Servo Sumo first.' }, 401, { 'www-authenticate': `Bearer ${key ? 'error="invalid_token", ' : ''}resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"` });
     if (req.method !== 'POST') return json({ error: 'Use POST.' }, 405, { allow: 'POST' });
     const text = await req.text();
     if (text.length > BODY_MAX) throw new Refused(413, 'That is too much data.');
-    return answer(new Agent(services, me), req.headers, text);
+    // Some tools take a while, and the player can disconnect the agent meanwhile.
+    const connected = () => (app ? apps.connected(app.id, app.app) : players.who(key, true)?.id === me.id);
+    return answer(new Agent(services, me, connected), req.headers, text);
   }
   async function oauth(req: Request, step: string): Promise<Response> {
     // Asked in the browser. The page shows who is asking, and the player decides.

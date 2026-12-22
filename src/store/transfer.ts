@@ -52,8 +52,8 @@ export function importRobot(text: string): { name: string; design: Design; brain
   if (!isObj(v.design)) throw new Error('The robot design is missing.');
   const design: Design = { root: cleanPart(v.design.root) };
   const errs = validateDesign(design, { ...RULES, budget: Infinity, maxMotors: 40, maxParts: 40 });
-  // A robot without motors is an unfinished design, which the garage can hold.
-  const bad = errs.filter(e => robotXml(design, 'a').motors.length > 0 || !/motor/.test(e));
+  // A robot without motors or with clashing parts is an unfinished design, which the garage can hold.
+  const bad = errs.filter(e => !/fit together/.test(e) && (robotXml(design, 'a').motors.length > 0 || !/motor/.test(e)));
   if (bad.length) throw new Error(bad[0]);
   let brain: Brain | null = null;
   if (v.brain != null) {

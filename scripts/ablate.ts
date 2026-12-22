@@ -9,7 +9,7 @@ const a = args(), id = a.robot ?? 'dozer', mj = await loadPhysics(), file = load
 const base = HOUSE.find(h => h.id === id)!.design, brain = await brainFor(file, id);
 const field = await Promise.all(HOUSE.filter(h => h.id !== id).map(async h => ({ id: h.id, design: h.design, brain: await brainFor(file, h.id) })));
 const variants: [string, Design][] = [['as built', base], ['no front', setNode(base, 'front', null)], ['wedge s', setNode(base, 'front', { type: 'wedge', size: 's' })], ['wedge m', setNode(base, 'front', { type: 'wedge', size: 'm' })],
-  ['plate m', setNode(base, 'front', { type: 'plate', size: 'm' })], ['no top', setNode(base, 'top', null)], ['top weight l', setNode(base, 'top', { type: 'weight', size: 'l' })]];
+  ['armour m', setNode(base, 'front', { type: 'armour', size: 'm' })], ['no top', setNode(base, 'top', null)], ['top armour l', setNode(base, 'top', { type: 'armour', size: 'l' })]];
 for (const [name, design] of variants) {
   const wins = field.map(f => {
     const m = new Match(mj, { design, brain }, f, 1, rules); let s = 0;

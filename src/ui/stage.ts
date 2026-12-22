@@ -5,7 +5,8 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Arena } from '../core/arena.ts';
-import { RING_HEIGHT } from '../core/rules.ts';
+import { CONTROL_DT, RING_HEIGHT } from '../core/rules.ts';
+import { Debris, type Moving } from './debris.ts';
 
 export const SKY = '#cfe6e4';
 export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -31,58 +32,99 @@ function look(material: string, paint: string, crate: boolean): MeshStandardMate
     case 'limb': return m('#e9ecec', .35);
     case 'tool': return m('#f0bd45', .35);
     case 'metal': return m('#dfe6ea', .25, .35);
-    case 'steel': return m('#66707c', .35, .4);
+    case 'steel': case 'bracket': return m('#66707c', .35, .4);
     default: return m('#ffffff', .2);
   }
 }
 
 const SPHERE = 2, CAPSULE = 3, CYLINDER = 5, BOX = 6;
-interface Part { mesh: Mesh; geom: number; path: string; p0: Vector3; p1: Vector3; q0: Quaternion; q1: Quaternion }
+interface Part extends Moving { geom: number; path: string; side: 0 | 1; /** Broken off: moved by its debris, not by the physics. */ off: boolean }
+/** Everything painted on one part, to scuff it as the part wears down. */
+interface Skin { side: 0 | 1; path: string; worn: number; paint: { m: MeshStandardMaterial; clean: Color }[] }
+const SCUFFED = new Color('#54402f');
 
-/** Meshes for every robot geom in an arena. Call `capture` after stepping and `draw` once per frame. */
+/** Meshes for every robot geom in an arena. Call `capture` after every step and `draw` once per frame. */
 export class RobotMeshes {
   readonly group = new Group();
   readonly parts: Part[] = [];
   private arena: Arena;
   private m4 = new Matrix4();
+  private skins: Skin[] = []; private turn = 0;
+  private debris: Debris[] = []; private breaks: Arena['breaks']; private seen = 0;
   constructor(arena: Arena, paints: [string, string]) {
-    this.arena = arena;
-    const T = arena.model.geom_type, S = arena.model.geom_size;
-    for (let g = 0; g < arena.model.ngeom; g++) {
-      const [side, path, material] = arena.geomName(g).split('|');
-      if (material === undefined) continue;
+    this.arena = arena; this.breaks = arena.breaks;
+    const T = arena.model.geom_type, S = arena.model.geom_size, names = Array.from({ length: arena.model.ngeom }, (_, g) => arena.geomName(g));
+    names.forEach((name, g) => {
+      const [side, path, material] = name.split('|');
+      if (material === undefined) return;
       const a = S[3 * g], b = S[3 * g + 1], c = S[3 * g + 2], i = side === 'a' ? 0 : 1;
       let geo: BufferGeometry;
       if (T[g] === SPHERE) geo = new SphereGeometry(a, 20, 14);
       else if (T[g] === CAPSULE) geo = new CapsuleGeometry(a, 2 * b, 6, 14).rotateX(Math.PI / 2);
       else if (T[g] === CYLINDER) geo = new CylinderGeometry(a, a, 2 * b, 28).rotateX(Math.PI / 2);
       else if (T[g] === BOX) geo = new BoxGeometry(2 * a, 2 * b, 2 * c);
-      else continue;
+      else return;
       const crate = i === 1 && !arena.motors[1].length;
       const mesh = new Mesh(geo, look(material, paints[i], crate));
       mesh.castShadow = mesh.receiveShadow = true;
       mesh.userData.path = path; mesh.userData.side = i;
-      if (path === '' && !crate) dress(mesh, a, b, c, !this.has(arena, side, 'top'));
-      if (T[g] === CYLINDER) hub(mesh, a, b);
+      // Parts are told apart by their shapes and motors, which is all the physics knows about them.
+      const motor = arena.motors[i].find(m => m.id.slice(0, m.id.lastIndexOf('.')) === path), box = T[g] === BOX;
+      if (path === '') { if (!crate) dress(mesh, a, b, c, !names.some(n => n.startsWith(`${side}|top|`))); }
+      else if (material === 'rubber' && T[g] === CYLINDER) hub(mesh, a, b);
+      else if (material === 'steel' && !box) hammerHead(mesh, a, b);
+      else if (material === 'limb' && names.includes(`${side}|${path}|steel`)) mesh.material.color.set('#c08a4a');
+      else if (material === 'steel') { if (motor) blade(mesh, a, b, c); else truss(mesh, a, b, c); }
+      else if (material === 'tool' && motor?.kind === 'slide') glove(mesh, a, b, c, motor.hi);
+      else if (material === 'metal' && Math.min(a, c) > .004) rivets(mesh, a, b, c);
       this.group.add(mesh);
-      this.parts.push({ mesh, geom: g, path, p0: new Vector3(), p1: new Vector3(), q0: new Quaternion(), q1: new Quaternion() });
-    }
+      this.parts.push({ mesh, geom: g, path, side: i, off: false, p0: new Vector3(), p1: new Vector3(), q0: new Quaternion(), q1: new Quaternion() });
+      if (path === '') return;
+      let skin = this.skins.find(s => s.side === i && s.path === path);
+      if (!skin) this.skins.push(skin = { side: i, path, worn: 0, paint: [] });
+      mesh.traverse(o => { const m = (o as Mesh).material as MeshStandardMaterial; skin.paint.push({ m, clean: m.color.clone() }); });
+    });
     this.capture(); this.capture(); this.draw(1);
-  }
-  private has(arena: Arena, side: string, path: string) {
-    for (let g = 0; g < arena.model.ngeom; g++) if (arena.geomName(g).startsWith(`${side}|${path}|`)) return true;
-    return false;
   }
   /** Reads the newest poses. The arrays are fetched every time because physics memory can move when it grows. */
   capture() {
+    this.fall(CONTROL_DT);
+    this.wreck();
     const P = this.arena.data.geom_xpos, R = this.arena.data.geom_xmat;
     for (const x of this.parts) {
+      if (x.off) continue;
       const p = 3 * x.geom, r = 9 * x.geom;
       x.p0.copy(x.p1); x.q0.copy(x.q1);
       x.p1.set(P[p], P[p + 1], P[p + 2]);
       this.m4.set(R[r], R[r + 1], R[r + 2], 0, R[r + 3], R[r + 4], R[r + 5], 0, R[r + 6], R[r + 7], R[r + 8], 0, 0, 0, 0, 1);
       x.q1.setFromRotationMatrix(this.m4);
     }
+  }
+  /** Moves what has broken off. `capture` does this too; call it only once the physics has stopped. */
+  fall(dt: number) { for (const d of this.debris) d.move(dt); }
+  /** Follows the arena's damage: new breaks fly off, worn parts get scuffed, and a reset makes everything whole. */
+  private wreck() {
+    const { arena, parts, skins } = this;
+    if (arena.breaks !== this.breaks || arena.breaks.length < this.seen) {
+      this.breaks = arena.breaks; this.seen = 0; this.debris = [];
+      for (const p of parts) p.off = false;
+      for (const s of skins) this.scuff(s, 0);
+    }
+    for (; this.seen < arena.breaks.length; this.seen++) {
+      const { side, path } = arena.breaks[this.seen], lost = parts.filter(p => !p.off && p.side === side && (p.path === path || p.path.startsWith(`${path}.`)));
+      if (!lost.length) continue;
+      for (const p of lost) p.off = true;
+      const d = new Debris(lost, parts.find(p => p.side === side && p.path === '')!.p1, arena.rules.ringRadius, CONTROL_DT, this.seen);
+      if (reducedMotion()) for (let i = 0; i < 200; i++) d.move(CONTROL_DT);
+      this.debris.push(d);
+    }
+    // A few parts at a time is plenty: wear only grows with hard hits.
+    for (let i = 0; i < Math.min(3, skins.length); i++) { const s = skins[this.turn = (this.turn + 1) % skins.length]; this.scuff(s, arena.wear(s.side, s.path)); }
+  }
+  private scuff(s: Skin, worn: number) {
+    if (Math.abs(worn - s.worn) < .04 && (worn || !s.worn)) return;
+    s.worn = worn;
+    for (const { m, clean } of s.paint) m.color.copy(clean).lerp(SCUFFED, worn * .75);
   }
   /** Places meshes between the last two captured poses, so 50 Hz physics looks smooth on any screen. */
   draw(alpha: number) {
@@ -91,26 +133,72 @@ export class RobotMeshes {
   dispose() { disposeTree(this.group); }
 }
 
+const plain = (color: string, roughness = .6, metalness = 0) => new MeshStandardMaterial({ color, roughness, metalness });
+/** Adds a piece of decoration that counts as part of `on` when clicked. */
+function put(on: Mesh, g: BufferGeometry, m: Material, x = 0, y = 0, z = 0) {
+  const o = new Mesh(g, m);
+  o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; o.userData.path = on.userData.path; on.add(o);
+  return o;
+}
+
 /** A wrestler's belt, eyes that show which way is forward, and a topknot if nothing else sits on its head. */
 function dress(core: Mesh, x: number, y: number, z: number, bareHead: boolean) {
-  const plain = (c: string, r = .6) => new MeshStandardMaterial({ color: c, roughness: r });
-  const put = (g: BufferGeometry, m: Material, px: number, py: number, pz: number) => { const o = new Mesh(g, m); o.position.set(px, py, pz); o.castShadow = true; o.userData.path = ''; core.add(o); return o; };
-  put(new BoxGeometry(2 * x + .006, 2 * y + .006, z * .7), plain('#20264f', .8), 0, 0, -z * .35);
+  put(core, new BoxGeometry(2 * x + .006, 2 * y + .006, z * .7), plain('#20264f', .8), 0, 0, -z * .35);
   const e = z * .52;
   for (const s of [1, -1]) {
-    put(new SphereGeometry(e, 18, 14), plain('#ffffff', .25), x - e * .55, s * y * .45, z + e * .35);
-    put(new SphereGeometry(e * .5, 14, 10), plain('#15182e', .2), x + e * .08, s * y * .43, z + e * .5);
+    put(core, new SphereGeometry(e, 18, 14), plain('#ffffff', .25), x - e * .55, s * y * .45, z + e * .35);
+    put(core, new SphereGeometry(e * .5, 14, 10), plain('#15182e', .2), x + e * .08, s * y * .43, z + e * .5);
   }
   if (bareHead) {
-    const k = put(new CapsuleGeometry(z * .28, z * .9, 4, 10), plain('#15182e', .5), -x * .25, 0, z * 1.45);
+    const k = put(core, new CapsuleGeometry(z * .28, z * .9, 4, 10), plain('#15182e', .5), -x * .25, 0, z * 1.45);
     k.rotation.z = Math.PI / 2;
-    put(new CylinderGeometry(z * .24, z * .34, z * .5, 12).rotateX(Math.PI / 2), plain('#15182e', .5), -x * .45, 0, z * 1.15);
+    put(core, new CylinderGeometry(z * .24, z * .34, z * .5, 12).rotateX(Math.PI / 2), plain('#15182e', .5), -x * .45, 0, z * 1.15);
   }
 }
+/** A steel head with a bright band around each striking end. */
+function hammerHead(head: Mesh, r: number, half: number) {
+  const band = plain('#f0bd45', .4);
+  for (const s of [1, -1]) put(head, new CylinderGeometry(r + .001, r + .001, half * .3, 28).rotateX(Math.PI / 2), band, 0, 0, s * half * .72);
+}
+/** A spinner's bar: a hub in the middle and painted cutting tips. */
+function blade(bar: Mesh, x: number, y: number, z: number) {
+  const tip = plain('#cf3a29', .4);
+  put(bar, new CylinderGeometry(y * .95, y * .95, 2 * z + .008, 16).rotateX(Math.PI / 2), plain('#f0bd45', .4));
+  for (const s of [1, -1]) put(bar, new BoxGeometry(x * .2, 2 * y + .001, 2 * z + .001), tip, s * x * .9);
+}
+/** Turns a solid block into an open truss. The block itself stays as the shape to click and outline. */
+function truss(block: Mesh, x: number, y: number, z: number) {
+  (block.material as Material).visible = false;
+  const t = z * .42, steel = plain('#7c8896', .4, .3), brace = plain('#f0bd45', .45), ex = x - t / 2, ey = y - t / 2, ez = z - t / 2;
+  for (const i of [1, -1]) for (const j of [1, -1]) {
+    put(block, new BoxGeometry(2 * x, t, t), steel, 0, i * ey, j * ez);
+    put(block, new BoxGeometry(t, 2 * y, t), steel, i * ex, 0, j * ez);
+    put(block, new BoxGeometry(t, t, 2 * z), steel, i * ex, j * ey, 0);
+  }
+  for (const s of [1, -1]) put(block, new BoxGeometry(2 * Math.hypot(ex, ey), t * .8, t * .8), brace).rotation.z = s * Math.atan2(ey, ex);
+}
+/** A boxing glove on a piston. The rod is long enough to still reach its robot at full stretch. */
+function glove(block: Mesh, x: number, y: number, z: number, reach: number) {
+  (block.material as Material).visible = false;
+  const g = new SphereGeometry(1, 28, 20), at = g.attributes.position, v = new Vector3();
+  // A ball pushed out towards the corners of the block it stands for.
+  for (let i = 0; i < at.count; i++) { v.fromBufferAttribute(at, i); v.divideScalar(Math.hypot(v.x ** 2, v.y ** 2, v.z ** 2) ** .5); at.setXYZ(i, v.x * x, v.y * y, v.z * z); }
+  g.computeVertexNormals();
+  const red = plain('#d8412f', .35), length = reach + y * .3 + .004;
+  put(block, g, red);
+  put(block, new SphereGeometry(y * .34, 14, 10).scale(1.5, 1, .8), red, -x * .05, y * .35, z * .85);
+  put(block, new CylinderGeometry(y * .62, y * .62, x * .3, 20).rotateZ(Math.PI / 2), plain('#ffffff', .6), -x * .85);
+  put(block, new CylinderGeometry(y * .24, y * .24, length, 14).rotateZ(Math.PI / 2), plain('#c3ccd4', .25, .3), -x - length / 2);
+}
+/** Thick plate with a rivet in every corner, on the side that faces the rival. */
+function rivets(slab: Mesh, x: number, y: number, z: number) {
+  (slab.material as MeshStandardMaterial).color.set('#8796a6');
+  const lying = z < x, w = lying ? x : z, r = Math.min(w, y) * .13, dot = plain('#3f4958', .4, .3), panel = plain('#a5b2bf', .35, .3);
+  if (lying) put(slab, new BoxGeometry(2 * x * .62, 2 * y * .62, .002), panel, 0, 0, z); else put(slab, new BoxGeometry(.002, 2 * y * .7, 2 * z * .5), panel, x);
+  for (const i of [1, 0, -1]) for (const j of [1, -1]) put(slab, new SphereGeometry(r, 12, 8).scale(lying ? 1 : .5, 1, lying ? .5 : 1), dot, lying ? j * x * .8 : x, i * y * .84, lying ? z : j * z * .74);
+}
 function hub(wheel: Mesh, r: number, w: number) {
-  const cap = new Mesh(new CylinderGeometry(r * .52, r * .52, 2 * w + .003, 6).rotateX(Math.PI / 2), new MeshStandardMaterial({ color: '#f0bd45', roughness: .4 }));
-  cap.userData.path = wheel.userData.path;
-  wheel.add(cap);
+  put(wheel, new CylinderGeometry(r * .52, r * .52, 2 * w + .003, 6).rotateX(Math.PI / 2), plain('#f0bd45', .4));
 }
 
 /** The clay ring. The painted edge always sits at the legal radius, which can shrink during a fight. */

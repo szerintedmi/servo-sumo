@@ -1,58 +1,125 @@
-# Balance notes, 21 December 2026
+# Balance notes, 22 December 2026
 
-Question: is "anything goes, first out of the ring loses" enough, and does it reward different kinds of robots?
+The aim: simple rules, many kinds of robots, and no part that everyone must have.
 
-**Short answer:** nearly. It needed an ending for stalemates. Part balance matters more than rules for variety.
+## The idea
 
-## The rule
+| Plan | Wins by | House robots |
+|---|---|---|
+| Push | Grip and weight | Dozer, Brick, Crab, Spider, Bully, Tank |
+| Lift | Getting underneath | Shovel, Tosser, Centaur, Beetle |
+| Break | Knocking parts off | Knocker, Boxer, Whirly, Twister, Mantis |
 
-Ten house robots, round robin, same trained brains, 1,800 fights each way:
+Leaving the ring is the only way to lose. The ring shrinks from 8 s and the robot nearer the centre wins at 20 s, because
+without that 13% of fights were draws.
 
-| | Simple rule, 30 s, else a draw | Ring shrinks from 8 s, centre wins at 20 s |
-|---|---:|---:|
-| Draws | 13% | under 1% |
-| Decided by a ring-out | 87% | 98% |
-| Rock-paper-scissors loops (A beats B beats C beats A) | 7 | 12 |
+## Breakage
 
-Under the simple rule draws tended to rise as robots trained (6% at first, 13% after six rounds), because not losing is
-easier to learn than winning. After retraining under the final rules and parts: 2% draws, 94% ring-outs, median 9.6 s,
-no physics glitches. Loop counts swing between 0 and 13 from one training round to the next, so don't read much into one.
+A hit counts for the force above 40 newtons, times how long it lasts. A part breaks once that adds up to its toughness.
 
-## The parts
+- **Weapons have a damage bonus (12 to 15 times).** On force alone, shoving legs did more damage than hammers.
+- With these numbers and the same brains, the three weapon robots broke the most, at about one part per fight each.
 
-- **Legs started behind.** Random builds on wheels won 69% against the house robots, builds on legs 41% (4 and 3 builds).
-  Turning was the hard part to learn. Brains now get "stride times direction" as an input, and untrained legs and spines
-  start with a clumsy walk.
-- **Grip is the main lever.** Feet 1.5, bellies 1.1, wheels 0.6 / 0.8 / 0.95 by size. Small wheels had been cheapest,
-  lowest and as grippy as the rest.
-- **Costs:** legs and spine segments down, wheels and wedges up.
+## Room for parts
 
-Random builds with the final parts (20 builds, about 33 rounds of training each): wheels average 53%, wheels and legs 47%,
-legs 38%. The best of each kind reach 72%, 59% and 70%. These groups are small (6, 2 and 10), so treat the averages as a hint.
+Any part goes in any slot. A robot's own parts never collide in the physics, so `src/core/fit.ts` keeps them apart instead:
+
+- A part that would clash moves outward on a bracket, up to 7 cm. Brackets are only for show: no weight, no contact.
+- If that isn't enough, the workshop names the two parts and the robot can't fight. That blocked 39 of 216 random builds.
+- Only parts at rest and turning wheels and spinners count. A swinging leg, hammer or flipper may still brush its own robot.
+
+Overlapping never won fights: builds with overlaps won 37% and builds without 38%.
+
+## What was tuned, and why
+
+- **Wedge smaller and dearer.** The same robot won 82% with a large wedge, 70% with a medium one, 52% with a small one and
+  36% with none.
+- **Flipper stronger and cheaper, legs tougher and cheaper.** Not tested on their own.
+- **Large wheels slower, all wheels closer in grip.** Large ones were both fastest and grippiest. Three robots on them won
+  91% of the fights that ended within 2 seconds. Those fell from 20% to 12% of all fights.
+- **Hammer at the front edge, on a longer handle.** From the middle of the roof it could not reach a rival, and spent 91% of
+  the time inside its own body.
+- **Hammers strike by themselves while the brain pulls the trigger.** Robots rarely found the rhythm on their own.
+- **Gentle hammer motor.** A strong one tipped the robot over with every swing: hammering cost Knocker wins (35% to 22%), so
+  it learned not to. With a gentle one hammering gained wins (35% to about 50%).
+
+## Bully
+
+The best of the first random builds won 94% and lost to nobody. Its secret is weight behind the drive wheels, which gives
+them grip while a low nose does the pushing. Lighter armour, less grip or no wedge did not stop it. Robots trained against it
+while its brain stood still seemed to beat it, but lost again once it could learn too. What helped was adding it and other
+strong builds to the league: Tank and Twister now beat it.
+
+**Never judge a counter against a rival that isn't learning.**
 
 ## Where it stands
 
-| Robot | Wins | Elo |
-|---|---:|---:|
-| Dozer (4 small wheels, wedge) | 90% | 1403 |
-| Centaur (legs and wheels) | 69% | 1177 |
-| Tosser (4 wheels, flipper) | 65% | 1141 |
-| Crab (4 legs) | 57% | 1064 |
-| Brick (heavy) | 56% | 987 |
-| Whirly (spinner) | 51% | 1006 |
-| Spider (6 legs) | 34% | 892 |
-| Zippy (2 big wheels) | 33% | 871 |
-| Bulldog (2 legs, flipper) | 25% | 844 |
-| Noodle (snake) | 19% | 650 |
+House robots, 2,720 fights. The original twelve cost 81 to 104 points and are the easier rivals.
 
-**Dozer is on top but beatable.** After 14 rounds against Dozer alone (40 test fights each), Zippy went from 3% to 75% and
-Centaur from 20% to 53%. New builds starting from nothing reached 46% (small four-wheeler on medium tyres) and 40% (four
-legs and a flipper). The other seven house robots stayed at 28% or less. So training for an opponent pays off, for some bodies.
+| Robot | Wins | Robot | Wins |
+|---|---:|---|---:|
+| Bully | 88% | Whirly | 42% |
+| Tank | 84% | Boxer | 42% |
+| Twister | 83% | Shovel | 39% |
+| Mantis | 75% | Dozer | 37% |
+| Beetle | 74% | Tosser | 36% |
+| Brick | 50% | Zippy | 29% |
+| Spider | 45% | Noodle | 27% |
+| Knocker | 44% | Centaur | 13% |
+| Crab | 43% | | |
+
+Among the leaders (row beats column):
+
+| | Bully | Tank | Twister | Mantis |
+|---|---:|---:|---:|---:|
+| Bully | - | 15% | 35% | 80% |
+| Tank | 85% | - | 25% | 45% |
+| Twister | 65% | 75% | - | 60% |
+| Mantis | 20% | 55% | 40% | - |
+
+These matchups are 20 fights each and shift from one training round to the next.
+
+Random builds, 108 with equal training, against the house robots. They average 31%, and the best won 83%:
+
+| Part | Win rate with it | In the best quarter |
+|---|---:|---:|
+| Spinner | 35% | 48% |
+| Armour | 34% | 59% |
+| Wheel | 32% | 78% |
+| Fist | 32% | 26% |
+| Hammer | 31% | 33% |
+| Wedge | 30% | 30% |
+| Leg | 30% | 52% |
+| Frame | 29% | 56% |
+| Spine segment | 29% | 37% |
+| Skid | 28% | 59% |
+| Flipper | 27% | 22% |
+
+| Target | Result | |
+|---|---|---|
+| Any one tool in at most 50% of the best quarter | 48% (spinner) | met, barely |
+| Best house robot loses to at least two others | two | met |
+| At least 85% ring-outs | 98% | met |
+| Few fights under 2 seconds | 10% | met |
+| Best house robot wins at most 70% | 88% | missed: it meets cheaper robots |
+| Every part wins 40 to 60% on average | none | missed: the field got stronger; parts are within 8 points of each other |
+| 0.5 to 2 parts lost per fight | 2.1 | missed, barely |
+| Three ways of moving in the ten best builds | two | missed; the two sets before had three |
+| Under 10% of the time locked together | 11% | missed, barely |
+| Every wheeled robot reverses at least 5% of the time | six of thirteen | missed |
+
+## Learning
+
+- **Legs need longer to learn.** With three times the sparring, the ten best leg builds went from 49% to 61%, and the ten
+  best wheel builds from 83% to 78%.
+- **Sparring scores only the result.** On three robots this did as well as or slightly better than rewarding every push.
+- **Memory did not help.** Neither moving averages nor learned memory won more, before or after breakage. They are not in
+  the game.
+- **Luck matters.** The same build went from 97% to 66% with only the training seed changed. Judge parts by averages over
+  many builds, never by one winner.
 
 ## Watch next
 
-- Dozer is still too strong for the all-round field. More training for the others may be enough; if not, raise the
-  price of a fourth wheel.
-- Snakes are for show. They need a better way to push.
-- Weight seems to help: builds with a weight average 55%, all builds 41%. A lower mass limit is the simple fix.
-- Results depend on training luck. One seed per robot was used.
+- Spinners: 30%, 52% and 48% of the best quarter in the last three sets. Raise their price first if they pass 50% again.
+- Centaur is weak, and the hammer has not helped it.
+- Flippers are still the weakest tool.

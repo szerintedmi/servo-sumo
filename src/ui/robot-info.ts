@@ -1,5 +1,5 @@
 import { Arena } from '../core/arena.ts';
-import { type Design, type PartNode, type Size, type SlotName, validateDesign } from '../core/design.ts';
+import { type Design, type PartNode, PARTS, type PartType, type Size, type SlotName, validateDesign } from '../core/design.ts';
 import { HOUSE } from '../core/house.ts';
 import type { Fighter } from '../core/match.ts';
 import { robotXml } from '../core/mjcf.ts';
@@ -10,8 +10,13 @@ import type { MatchRecord, RobotRecord } from '../store/index.ts';
 
 export const SIZE_NAME: Record<Size, string> = { s: 'Small', m: 'Medium', l: 'Large' };
 const SLOT: Record<SlotName, string> = { front: 'Front', back: 'Back', top: 'Top', fl: 'Front left', fr: 'Front right', bl: 'Back left', br: 'Back right', left: 'Left', right: 'Right' };
-/** A segment's own front is the far end of the chain, wherever that chain points. */
-export const slotName = (s: SlotName, parent: PartNode) => (parent.type === 'segment' && s === 'front' ? 'End' : SLOT[s]);
+/** The front of a segment or frame is its far end, wherever that points. A frame on top does face forward. `on`: the slot the parent sits in. */
+export const slotName = (s: SlotName, parent: PartNode, on: SlotName | null) => (s === 'front' && parent.type !== 'core' && !(parent.type === 'frame' && on === 'top') ? 'End' : SLOT[s]);
+/** How well a part stands up to hard hits, in plain words. */
+export function toughness(type: PartType, size: Size): string {
+  const t = PARTS[type].tough[size];
+  return t < 4 ? 'breaks easily' : t < 16 ? 'sturdy' : 'very tough';
+}
 
 /** Nobori banner colours. A robot keeps the same one everywhere. */
 export const PAINT = ['#cf3a29', '#2f5fb3', '#247a56', '#7d479b', '#b4600c', '#bb3a74'];
@@ -71,5 +76,6 @@ export function rulesText(): string {
   const r = RULES, s = [`The first robot to leave the ring loses.`];
   if (r.shrinkStart !== null) s.push(`After ${r.shrinkStart} seconds the ring starts to shrink.`);
   s.push(r.onTimeout === 'centre' ? `After ${r.timeLimit} seconds, the robot nearer the centre wins.` : `After ${r.timeLimit} seconds it is a draw.`);
+  if (r.breakForce !== null) s.push('Hard hits break parts off.');
   return s.join(' ');
 }

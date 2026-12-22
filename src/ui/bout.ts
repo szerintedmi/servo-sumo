@@ -1,9 +1,13 @@
 import { CircleGeometry, DynamicDrawUsage, InstancedMesh, MeshBasicMaterial, Object3D, Vector3 } from 'three';
+import type { Outcome } from '../core/arena.ts';
+import { type Design, PARTS, walk } from '../core/design.ts';
 import type { Match } from '../core/match.ts';
 import { CONTROL_DT } from '../core/rules.ts';
 import type { MatchRecord } from '../store/index.ts';
+import { Cushions } from './cushions.ts';
 import { fill, h, segmented } from './dom.ts';
 import { paintPair, resultText } from './robot-info.ts';
+import { bump, cheer, clack, crack, drum, setSound, soundOn } from './sound.ts';
 import { Dohyo, reducedMotion, RobotMeshes, Stage } from './stage.ts';
 
 /** How long to keep filming after the result, so the fall is visible. */
@@ -11,7 +15,9 @@ const AFTER = 1.5;
 /** Length of the closing slow motion in replays, in fight seconds. */
 const FINISH = 1;
 const SLOW = .25;
-const COUNTDOWN: [number, string][] = [[1.1, 'Bow'], [2, 'Ready'], [2.7, 'Fight!']];
+const COUNTDOWN: [number, string][] = [[1, 'Bow'], [1.9, 'Ready'], [2.5, 'Fight!']];
+/** How much lower a winner's Elo must be to count as an upset. */
+const UPSET = 100;
 type View = 'ring' | 'follow' | 'top';
 /** Remembered between fights, until the page is closed. */
 let lastView: View = 'ring', slowFinish = true;
@@ -23,6 +29,9 @@ export interface BoutOptions {
   result: Pick<MatchRecord, 'winner' | 'reason' | 'time'>;
   names: [string, string];
   ids: [string, string];
+  designs: [Design, Design];
+  /** Elo before the fight. */
+  elos: [number, number];
   replay: boolean;
   /** What the result panel offers besides the outcome. */
   panel(again: HTMLButtonElement): (Node | null)[];
@@ -52,9 +61,9 @@ class Trail {
 /** Shows a fight whose result is already known: live after it was settled, or again later. */
 export function showBout(o: BoutOptions): { el: HTMLElement; focus(): void; dispose(): void } {
   const { match: m, names, result } = o, rules = m.arena.rules, paints = paintPair(...o.ids), R = rules.ringRadius;
-  const stage = new Stage(`${names[0]} fights ${names[1]}`, { far: 4.5 }), floor = new Dohyo(R), bots = new RobotMeshes(m.arena, paints), trails = paints.map(p => new Trail(p));
-  stage.scene.add(floor.group, bots.group, ...trails.map(t => t.mesh));
-  const HOME = { pos: new Vector3(0, -2.8, 1.6), at: new Vector3(0, 0, -.12) }, ABOVE = { pos: new Vector3(0, -.03, 4.2), at: new Vector3() };
+  const stage = new Stage(`${names[0]} fights ${names[1]}`, { far: 4.5 }), floor = new Dohyo(R), bots = new RobotMeshes(m.arena, paints), trails = paints.map(p => new Trail(p)), cushions = new Cushions(R);
+  stage.scene.add(floor.group, bots.group, ...trails.map(t => t.mesh), cushions.mesh);
+  const HOME = { pos: new Vector3(0, -2.35, 1.36), at: new Vector3(0, 0, -.08) }, ABOVE = { pos: new Vector3(0, -.03, 3.6), at: new Vector3() };
   stage.camera.position.copy(HOME.pos); stage.controls.target.copy(HOME.at);
 
   let replay = o.replay, speed = 1, paused = false, intro = 0, clock = 0, after = 0, over = false, view = lastView, moving = view !== 'ring';
@@ -83,14 +92,14 @@ export function showBout(o: BoutOptions): { el: HTMLElement; focus(): void; disp
   stage.controls.enabled = !moving;
 
   // ---- name tags
-  const tags = names.map((n, i) => h('span', { class: 'tag', 'aria-hidden': 'true', style: `--paint:${paints[i]}` }, n)), cores = [0, 1].map(i => bots.parts.find(p => p.path === '' && p.mesh.userData.side === i)!);
+  const tags = names.map((n, i) => h('span', { class: 'tag', 'aria-hidden': 'true', style: `--paint:${paints[i]}` }, n)), cores = [0, 1].map(i => bots.parts.find(p => p.path === '' && p.side === i)!);
   stage.el.append(...tags);
   const top = new Vector3();
   let sizes: number[] | null = null;
   function placeTags() {
     sizes ??= tags.map(t => t.offsetWidth);
     const at = cores.map((c, i) => {
-      let z = -Infinity; for (const p of bots.parts) if (p.mesh.userData.side === i) z = Math.max(z, p.mesh.position.z);
+      let z = -Infinity; for (const p of bots.parts) if (p.side === i && !p.off) z = Math.max(z, p.mesh.position.z);
       return stage.project(top.set(c.mesh.position.x, c.mesh.position.y, z + .1));
     });
     const [a, b] = at;
@@ -101,21 +110,56 @@ export function showBout(o: BoutOptions): { el: HTMLElement; focus(): void; disp
     tags.forEach((t, i) => { const p = at[i]; t.hidden = !p || !Number.isFinite(p.x + p.y); if (p) t.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -100%)`; });
   }
 
+  // ---- lost parts
+  const lost = names.map(() => h('small', { class: 'lost', role: 'status' }));
+  let told: unknown = null;
+  /** Lists what each robot has lost so far, with everything that went with it. Touches the page only when that changes. */
+  function tellLosses() {
+    const { breaks } = m.arena, now = breaks.map(b => `${b.side}${b.path}`).join();
+    if (now === told) return;
+    told = now;
+    lost.forEach((el, i) => {
+      const count = new Map<string, number>();
+      walk(o.designs[i], (n, path) => { if (breaks.some(b => b.side === i && (path === b.path || path.startsWith(`${b.path}.`)))) { const l = PARTS[n.type].label.toLowerCase(); count.set(l, (count.get(l) ?? 0) + 1); } });
+      const text = [...count].map(([l, n]) => (n > 1 ? `${l} ×${n}` : l)).join(', ');
+      if (text) fill(el, h('span', { class: 'sr' }, `${names[i]}. `), `Lost: ${text}`); else fill(el);
+    });
+  }
+
   // ---- playing
   const call = h('p', { class: 'call', role: 'status' }), time = h('b', { class: 'clock' }), hint = h('small', {}), end = h('div', { class: 'result' });
   const pause = h('button', { type: 'button', class: 'btn pause', 'aria-keyshortcuts': 'Space', title: 'Space bar', onclick: () => setPaused(!paused) });
   function setPaused(p: boolean) { paused = p; pause.textContent = p ? 'Play' : 'Pause'; }
-  const skip = h('button', { type: 'button', class: 'btn', onclick: () => { setPaused(false); intro = Infinity; while (!step()) { /* run to the end */ } finish(); } }, 'Skip to the result');
+  const skip = h('button', { type: 'button', class: 'btn', onclick: () => { setPaused(false); intro = Infinity; quiet = true; while (!step()) { /* run to the end */ } quiet = false; finish(); } }, 'Skip to the result');
   const finishBox = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: slowFinish, onchange: (e: Event) => { slowFinish = (e.target as HTMLInputElement).checked; } }), 'Slow down the finish');
   const note = h('p', { class: 'quiet' }, 'This is a replay. No Elo changes.');
   const playback = h('div', { class: 'row' }, pause, segmented('Speed', [{ value: '0.25', label: '0.25x' }, { value: '1', label: '1x' }, { value: '2', label: '2x' }, { value: '4', label: '4x' }], '1', v => { speed = +v; }, 'hide-legend'), skip, finishBox);
+  const sound = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: soundOn(), onchange: (e: Event) => setSound((e.target as HTMLInputElement).checked) }), 'Sound');
   const camera = segmented('Camera', [{ value: 'ring', label: 'Ring' }, { value: 'follow', label: 'Follow' }, { value: 'top', label: 'Top' }], view, setView, 'inline');
+
+  const upset = result.winner !== null && o.elos[1 - result.winner] - o.elos[result.winner] >= UPSET;
+  let quiet = false, gap = 0, closing = 0, rest = 0;
+  /** The sound of robots running into each other. */
+  function listen() {
+    const a = m.arena.pose(0), b = m.arena.pose(1), now = Math.hypot(a.x - b.x, a.y - b.y), speed = gap ? (gap - now) / CONTROL_DT : 0, hit = closing - speed;
+    gap = now; closing = speed; rest -= CONTROL_DT;
+    if (!quiet && hit > .35 && now < .5 && rest <= 0) { rest = .2; bump(Math.min(1, (hit - .35) / 1.2)); }
+  }
+  /** The crowd reacts the moment it is decided. */
+  function ending(out: Outcome) {
+    if (out.reason === 'ring-out') { cushions.throw(upset ? 40 : 8, reducedMotion()); drum(.9); }
+    if (out.reason !== 'glitch') cheer(upset);
+  }
+  function announce(text: string) { if (call.textContent === text) return; call.textContent = text; if (text === COUNTDOWN[2][1]) drum(); else clack(); }
 
   /** One physics tick. True once the fall has played out. */
   function step(): boolean {
     const out = m.arena.outcome;
     if (out && (out.reason === 'glitch' || (after += CONTROL_DT) > AFTER)) return true;
-    m.step(); bots.capture();
+    const broken = m.arena.breaks.length;
+    m.step(); bots.capture(); listen();
+    if (!quiet && m.arena.breaks.length > broken) crack();
+    if (!out && m.arena.outcome) ending(m.arena.outcome);
     trails.forEach((t, i) => { const p = m.arena.pose(i as 0 | 1); if (p.z > 0 && p.r < R) t.add(p.x, p.y); });
     return false;
   }
@@ -124,16 +168,18 @@ export function showBout(o: BoutOptions): { el: HTMLElement; focus(): void; disp
     return replay && slowFinish && near ? Math.min(speed, SLOW) : speed;
   }
   stage.onframe = dt => {
-    if (paused) { /* hold everything but the camera */ } else if (intro < COUNTDOWN[1][0]) {
+    if (paused) { /* hold everything but the camera */ } else if (intro < COUNTDOWN[2][0]) {
+      // Nobody moves until the last call is gone, so it never covers the opening.
       intro += dt;
-      call.textContent = (COUNTDOWN.find(c => intro < c[0]) ?? COUNTDOWN[2])[1];
+      announce((COUNTDOWN.find(c => intro < c[0]) ?? COUNTDOWN[2])[1]);
     } else if (!over) {
-      if (intro < COUNTDOWN[2][0]) { intro += dt; call.textContent = COUNTDOWN[2][1]; } else if (call.textContent) call.textContent = '';
+      if (call.textContent) call.textContent = '';
       clock += dt * rate();
       while (!over && clock >= CONTROL_DT) { clock -= CONTROL_DT; if (step()) finish(); }
     }
+    if (!paused) { cushions.move(dt); if (over) bots.fall(dt); }
     bots.draw(over ? 1 : clock / CONTROL_DT);
-    floor.set(m.arena.radius());
+    floor.set(m.arena.radius()); tellLosses();
     aim(dt); stage.camera.updateMatrixWorld(); placeTags();
     time.textContent = String(Math.max(0, Math.ceil(rules.timeLimit - (m.arena.outcome?.time ?? m.arena.time))));
     hint.textContent = m.arena.radius() < R ? 'The ring is shrinking' : 'seconds left';
@@ -145,12 +191,13 @@ export function showBout(o: BoutOptions): { el: HTMLElement; focus(): void; disp
     playback.hidden = true; stage.shift(.15);
     const again = h('button', { type: 'button', class: 'btn', onclick: () => restart() }, 'Watch again');
     fill(end, h('h2', {}, result.winner === null ? (result.reason === 'glitch' ? 'No result' : 'A draw') : `${names[result.winner]} wins`), h('p', {}, resultText(result, names)),
+      upset ? h('p', { class: 'upset' }, 'An upset! The crowd throws its cushions.') : null,
       differs ? h('p', { class: 'note', role: 'alert' }, `This replay went differently from the real fight${got && got.winner !== null ? `: here ${names[got.winner]} won after ${got.time.toFixed(1)} seconds` : ''}. The game's physics have changed since then. The original result still counts.`) : null,
       o.panel(again));
     end.querySelector<HTMLElement>('.btn')?.focus({ preventScroll: true });
   }
   function restart() {
-    m.reset(o.seed);
+    m.reset(o.seed); cushions.clear(); gap = closing = 0;
     replay = true; intro = COUNTDOWN[1][0]; clock = after = 0; over = false;
     bots.capture(); bots.capture(); trails.forEach(t => t.clear());
     fill(end); playback.hidden = false; finishBox.hidden = note.hidden = false; stage.shift(0); setPaused(false);
@@ -164,12 +211,12 @@ export function showBout(o: BoutOptions): { el: HTMLElement; focus(): void; disp
   addEventListener('keydown', onkey);
   setPaused(false); finishBox.hidden = note.hidden = !replay;
 
-  const plate = (i: 0 | 1) => h('span', { class: 'plate', style: `--paint:${paints[i]}` }, names[i]);
+  const plate = (i: 0 | 1) => h('div', { class: 'side' }, h('span', { class: 'plate', style: `--paint:${paints[i]}` }, names[i]), lost[i]);
   return {
     el: h('div', {}, h('h1', { class: 'sr' }, `${names[0]} against ${names[1]}`),
-      h('div', { class: 'bout' }, stage.el, h('div', { class: 'scorebar' }, plate(0), h('div', {}, time, hint), plate(1)), call, end),
-      h('div', { class: 'row controls' }, playback, camera), note),
+      h('div', { class: 'bout' }, stage.el, h('div', { class: 'scorebar' }, plate(0), h('div', { class: 'timer' }, time, hint), plate(1)), call, end),
+      h('div', { class: 'row controls' }, playback, camera, sound), note),
     focus() { pause.focus({ preventScroll: true }); },
-    dispose() { removeEventListener('keydown', onkey); bots.dispose(); trails.forEach(t => t.dispose()); m.dispose(); floor.dispose(); stage.dispose(); },
+    dispose() { removeEventListener('keydown', onkey); bots.dispose(); cushions.dispose(); trails.forEach(t => t.dispose()); m.dispose(); floor.dispose(); stage.dispose(); },
   };
 }

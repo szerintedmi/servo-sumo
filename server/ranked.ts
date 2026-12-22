@@ -9,16 +9,16 @@ import { robotXml } from '../src/core/mjcf.ts';
 import { adaptBrain, type Brain } from '../src/core/policy.ts';
 import { RULES } from '../src/core/rules.ts';
 import { brainProblem, importRobot } from '../src/store/transfer.ts';
-import type { Physics } from './physics.ts';
+import { LIMITS } from './limits.ts';
+import { Busy, type Physics } from './physics.ts';
 
 /** The request is at fault; the message is for the player. */
 export class Refused extends Error { constructor(public status: number, message: string) { super(message); } }
 
-export const LIMITS = { robots: 5, fightsPerDay: 200, fightGapMs: 3000, versionsPerDay: 50, /** An opponent is drawn from this many of the nearest by Elo. */ near: 6 };
 const DAY = 86_400_000;
 
-interface Row { id: string; player_id: string | null; name: string; version_id: string; elo: number; wins: number; losses: number; draws: number; matches: number }
-interface FightRow { id: string; at: number; game: string; seed: number; a_robot: string; a_version: string; a_name: string; a_before: number; a_after: number; b_robot: string; b_version: string; b_name: string; b_before: number; b_after: number; winner: 0 | 1 | null; reason: Outcome['reason']; time: number }
+interface Row { id: string; player_id: string | null; name: string; version_id: string; elo: number; wins: number; losses: number; draws: number; matches: number; ready: number; retired: number }
+interface FightRow { id: string; at: number; game: string; seed: number; a_robot: string; a_version: string; a_name: string; a_before: number; a_after: number; b_robot: string; b_version: string; b_name: string; b_before: number; b_after: number; winner: 0 | 1 | null; reason: Outcome['reason']; time: number; /** Both fighters are still stored. */ kept: number }
 
 export class Ranked {
   private fighting = new Set<string>();
@@ -37,7 +37,8 @@ export class Ranked {
     const stale = this.db.query('SELECT r.id, v.id AS version, v.design, v.brain FROM robots r JOIN versions v ON v.id = r.version_id WHERE v.game != ? AND r.retired = 0').all(this.game) as { id: string; version: string; design: string; brain: string }[];
     for (const r of stale) {
       const ok = !(await this.problem(JSON.parse(r.design), JSON.parse(r.brain)));
-      this.db.query('UPDATE robots SET ready = ? WHERE id = ?').run(+ok, r.id);
+      // A player's robot that no longer passes leaves the leaderboard, so it doesn't take up one of their places.
+      this.db.query('UPDATE robots SET ready = ?1, retired = CASE WHEN player_id IS NULL THEN retired ELSE 1 - ?1 END WHERE id = ?2').run(+ok, r.id);
       if (ok) this.db.query('UPDATE versions SET game = ? WHERE id = ?').run(this.game, r.version);
     }
   }
@@ -50,59 +51,66 @@ export class Ranked {
       if (brain.motors.length !== motors.length || motors.some((m, i) => m.id !== brain.motors[i])) return 'Its training does not match its motors.';
       const mass = await this.physics.weigh(design);
       return mass > RULES.maxMass ? `It weighs ${mass.toFixed(2)} kg, the limit is ${RULES.maxMass} kg.` : null;
-    } catch (e) { console.error('robot check failed', e); return 'The physics engine rejected this robot.'; }
+    } catch (e) {
+      if (e instanceof Busy) throw e;
+      console.error('robot check failed', e); return 'The physics engine rejected this robot.';
+    }
   }
   private version(id: string): Fighter | null {
     const v = this.db.query('SELECT design, brain FROM versions WHERE id = ?').get(id) as { design: string; brain: string } | null;
     return v && { design: JSON.parse(v.design), brain: JSON.parse(v.brain) };
   }
   /** Adds a version, and the robot if it is new. Its rating stays: training is how a robot climbs. */
-  private store(id: string, player: string | null, name: string, f: Fighter, elo: number) {
+  private store(id: string, player: string | null, name: string, f: Fighter, elo: number, source: string | null = null) {
     const v = randomUUID(), now = Date.now();
     this.db.transaction(() => {
-      this.db.query(`INSERT INTO robots (id, player_id, name, version_id, elo, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
-        ON CONFLICT (id) DO UPDATE SET name = ?3, version_id = ?4, ready = 1, retired = 0, updated_at = ?6`).run(id, player, name, v, elo, now);
+      this.db.query(`INSERT INTO robots (id, player_id, name, version_id, elo, created_at, updated_at, source) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)
+        ON CONFLICT (id) DO UPDATE SET name = ?3, version_id = ?4, ready = 1, retired = 0, updated_at = ?6`).run(id, player, name, v, elo, now, source);
       this.db.query('INSERT INTO versions (id, robot_id, design, brain, game, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(v, id, JSON.stringify(f.design), JSON.stringify(f.brain), this.game, now);
     })();
   }
-  private own(player: string, id: string): Row {
-    const r = this.db.query('SELECT * FROM robots WHERE id = ? AND player_id = ? AND retired = 0').get(id, player) as Row | null;
-    if (!r) throw new Refused(404, 'That robot is not among your ranked robots.');
-    return r;
+  /** The player's entry for one garage robot. After an account merge there can be two: the one on the leaderboard counts. */
+  private entry(player: string, source: string) {
+    return this.db.query('SELECT * FROM robots WHERE player_id = ? AND source = ? ORDER BY retired, updated_at DESC LIMIT 1').get(player, source) as Row | null;
   }
 
-  /** Enters a robot, or gives one that is already in its latest build and training. `file` is what the garage exports. */
-  async enter(player: string, file: string, id?: string) {
-    if (id) this.own(player, id);
+  /** Puts a garage robot on the leaderboard, or brings its entry up to its latest build and training. `file` is what the garage exports. */
+  private async enter(player: string, source: string, file: string): Promise<Row> {
     let r: ReturnType<typeof importRobot>;
     try { r = importRobot(file); } catch (e) { throw new Refused(400, (e as Error).message); }
-    if (!r.brain) throw new Refused(400, 'Train this robot before it enters the ranking.');
-    const bad = await this.problem(r.design, r.brain);
+    if (!r.brain) throw new Refused(400, 'Train this robot before a ranked fight.');
+    const f: Fighter = { design: r.design, brain: r.brain }, was = this.entry(player, source);
+    const same = !!was?.ready && !!this.db.query('SELECT 1 FROM versions WHERE id = ? AND game = ? AND design = ? AND brain = ?').get(was.version_id, this.game, JSON.stringify(f.design), JSON.stringify(f.brain));
+    const bad = same ? null : await this.problem(f.design, f.brain);
     if (bad) throw new Refused(400, bad);
-    // Counted after the last wait, so two requests at once can't both slip under a limit.
-    const n = (sql: string, ...p: (string | number)[]) => (this.db.query(sql).get(...p) as { n: number }).n;
-    if (id) this.own(player, id);
-    else if (n('SELECT count(*) AS n FROM robots WHERE player_id = ? AND retired = 0', player) >= LIMITS.robots) throw new Refused(409, `You can have ${LIMITS.robots} robots in the ranking. Retire one first.`);
-    if (n('SELECT count(*) AS n FROM versions v JOIN robots r ON r.id = v.robot_id WHERE r.player_id = ? AND v.created_at > ?', player, Date.now() - DAY) >= LIMITS.versionsPerDay) throw new Refused(429, 'That is a lot of updates for one day. Try again tomorrow.');
-    const to = id ?? randomUUID();
-    this.store(to, player, r.name, { design: r.design, brain: r.brain }, START_ELO);
-    return this.robot(to, player);
+    // Read again and counted after the last wait, so nothing can slip under the limit meanwhile.
+    if (!this.db.query('SELECT 1 FROM players WHERE id = ?').get(player)) throw new Refused(401, 'You are not signed in.');
+    const old = this.entry(player, source);
+    if (!old || old.retired) {
+      const { n } = this.db.query('SELECT count(*) AS n FROM robots WHERE player_id = ? AND retired = 0').get(player) as { n: number };
+      if (n >= LIMITS.robots) throw new Refused(409, `You can have ${LIMITS.robots} robots on the leaderboard. Take one off in your account settings first.`);
+    }
+    if (old && same) this.db.query('UPDATE robots SET name = ?, retired = 0 WHERE id = ?').run(r.name, old.id);
+    else this.store(old?.id ?? randomUUID(), player, r.name, f, START_ELO, source);
+    return this.entry(player, source)!;
   }
-  retire(player: string, id: string) { this.own(player, id); this.db.query('UPDATE robots SET retired = 1 WHERE id = ?').run(id); }
+  /** Takes a robot off the leaderboard. It keeps its rating, and comes back with its next ranked fight. */
+  retire(player: string, id: string) {
+    if (!this.db.query('UPDATE robots SET retired = 1 WHERE id = ? AND player_id = ?').run(id, player).changes) throw new Refused(404, 'That robot is not among your ranked robots.');
+  }
 
-  /** The server picks the opponent and the seed, so neither can be chosen to win. */
-  async fight(player: string, id: string) {
-    const me = this.own(player, id);
-    if (!(this.db.query('SELECT ready FROM robots WHERE id = ?').get(id) as { ready: number }).ready) throw new Refused(409, 'The game has changed since this robot was entered. Train it again and update it.');
+  /** A ranked fight for a garage robot. The server picks the opponent and the seed, so neither can be chosen to win. */
+  async fight(player: string, source: string, file: string) {
     if (this.fighting.has(player)) throw new Refused(429, 'Your last fight is still going.');
     const { n, last } = this.db.query('SELECT count(*) AS n, max(at) AS last FROM fights WHERE player_id = ? AND at > ?').get(player, Date.now() - DAY) as { n: number; last: number | null };
     if (n >= LIMITS.fightsPerDay) throw new Refused(429, `That was ${LIMITS.fightsPerDay} ranked fights in a day. Come back tomorrow.`);
     if (last && Date.now() - last < LIMITS.fightGapMs) throw new Refused(429, 'Give the ring a moment to be swept.');
-    const near = this.db.query('SELECT * FROM robots WHERE ready = 1 AND retired = 0 AND player_id IS NOT ? ORDER BY abs(elo - ?) LIMIT ?').all(player, me.elo, LIMITS.near) as Row[];
-    if (!near.length) throw new Refused(409, 'There is no opponent yet.');
-    const foe = near[randomInt(near.length)], seed = randomInt(2 ** 31);
     this.fighting.add(player);
     try {
+      const me = await this.enter(player, source, file);
+      const near = this.db.query('SELECT * FROM robots WHERE ready = 1 AND retired = 0 AND player_id IS NOT ? ORDER BY abs(elo - ?) LIMIT ?').all(player, me.elo, LIMITS.near) as Row[];
+      if (!near.length) throw new Refused(409, 'There is no opponent yet.');
+      const foe = near[randomInt(near.length)], seed = randomInt(2 ** 31);
       const o = await this.physics.fight([this.version(me.version_id)!, this.version(foe.version_id)!], seed);
       return this.record(player, me, foe, seed, o);
     } finally { this.fighting.delete(player); }
@@ -123,31 +131,43 @@ export class Ranked {
     return this.replay(id)!;
   }
 
-  private static readonly ROBOT = `SELECT r.id, r.name, r.elo, r.wins, r.losses, r.draws, r.matches, r.ready, r.player_id, p.name AS player, v.design
+  private static readonly ROBOT = `SELECT r.id, r.name, r.elo, r.wins, r.losses, r.draws, r.matches, r.ready, r.retired, r.source, r.player_id, p.name AS player, v.design
     FROM robots r JOIN versions v ON v.id = r.version_id LEFT JOIN players p ON p.id = r.player_id`;
   private view(r: Record<string, unknown>, viewer: string | null) {
-    const { player_id, player, design, ready, ...rest } = r;
-    return { ...rest, ready: !!ready, owner: player_id === null ? 'house' : player_id === viewer ? 'me' : 'other', player, design: JSON.parse(design as string) };
+    const { player_id, player, design, ready, retired, source, ...rest } = r, mine = player_id !== null && player_id === viewer;
+    return { ...rest, active: !!ready && !retired, owner: player_id === null ? 'house' : mine ? 'me' : 'other', player, source: mine ? source : null, design: JSON.parse(design as string) };
   }
-  robot(id: string, viewer: string | null) { return this.view(this.db.query(`${Ranked.ROBOT} WHERE r.id = ?`).get(id) as Record<string, unknown>, viewer); }
-  mine(player: string) { return (this.db.query(`${Ranked.ROBOT} WHERE r.player_id = ? AND r.retired = 0 ORDER BY r.created_at`).all(player) as Record<string, unknown>[]).map(r => this.view(r, player)); }
-  board(viewer: string | null) { return (this.db.query(`${Ranked.ROBOT} WHERE r.retired = 0 AND r.ready = 1 ORDER BY r.elo DESC LIMIT 100`).all() as Record<string, unknown>[]).map(r => this.view(r, viewer)); }
+  /** All of a player's robots, those off the leaderboard last. */
+  mine(player: string) { return (this.db.query(`${Ranked.ROBOT} WHERE r.player_id = ? ORDER BY r.retired, r.created_at`).all(player) as Record<string, unknown>[]).map(r => this.view(r, player)); }
+  board(viewer: string | null) {
+    const list = this.db.query(`${Ranked.ROBOT} WHERE r.retired = 0 AND r.ready = 1 ORDER BY r.elo DESC LIMIT 100`).all() as Record<string, unknown>[];
+    return list.map(r => ({ ...this.view(r, viewer), form: this.form(r.id as string) }));
+  }
+  /** A robot's latest results, oldest first. */
+  private form(id: string): ('win' | 'loss' | 'draw')[] {
+    const side = (own: 'a' | 'b', won: number) => `SELECT * FROM (SELECT at, CASE winner WHEN ${won} THEN 'win' WHEN ${1 - won} THEN 'loss' ELSE 'draw' END AS r FROM fights WHERE ${own}_robot = ?1 AND reason != 'glitch' ORDER BY at DESC LIMIT 8)`;
+    return (this.db.query(`${side('a', 0)} UNION ALL ${side('b', 1)} ORDER BY at DESC LIMIT 8`).all(id) as { r: 'win' | 'loss' | 'draw' }[]).map(x => x.r).reverse();
+  }
+  /** Build and brain of a robot on the leaderboard, for a friendly fight in the browser. Replays show the same. */
+  fighter(id: string) {
+    const r = this.db.query('SELECT version_id FROM robots WHERE id = ? AND ready = 1 AND retired = 0').get(id) as { version_id: string } | null;
+    return r && this.version(r.version_id);
+  }
 
+  private static readonly FIGHT = `SELECT f.*, EXISTS (SELECT 1 FROM versions WHERE id = f.a_version) AND EXISTS (SELECT 1 FROM versions WHERE id = f.b_version) AS kept FROM fights f`;
   private result(f: FightRow) {
     return {
-      id: f.id, at: f.at, seed: f.seed, ranked: true, winner: f.winner, reason: f.reason, time: f.time, replayable: f.game === this.game,
+      // Deleting an account deletes its robots, and with them the means to show their fights.
+      id: f.id, at: f.at, seed: f.seed, winner: f.winner, reason: f.reason, time: f.time, replayable: f.game === this.game && !!f.kept,
       sides: [{ id: f.a_robot, name: f.a_name, eloBefore: f.a_before, eloAfter: f.a_after }, { id: f.b_robot, name: f.b_name, eloBefore: f.b_before, eloAfter: f.b_after }],
     };
   }
-  recent(robot?: string) {
-    const rows = robot ? this.db.query('SELECT * FROM fights WHERE a_robot = ?1 OR b_robot = ?1 ORDER BY at DESC LIMIT 50').all(robot) : this.db.query('SELECT * FROM fights ORDER BY at DESC LIMIT 50').all();
-    return (rows as FightRow[]).map(f => this.result(f));
-  }
+  recent() { return (this.db.query(`${Ranked.FIGHT} ORDER BY f.at DESC LIMIT 25`).all() as FightRow[]).map(f => this.result(f)); }
   /** A fight with what the browser needs to show it. `data` is null once it can't be shown any more. */
   replay(id: string) {
-    const f = this.db.query('SELECT * FROM fights WHERE id = ?').get(id) as FightRow | null;
+    const f = this.db.query(`${Ranked.FIGHT} WHERE f.id = ?`).get(id) as FightRow | null;
     if (!f) return null;
-    const a = this.version(f.a_version), b = this.version(f.b_version), can = f.game === this.game && a && b;
-    return { match: { ...this.result(f), replayable: !!can }, data: can ? { fighters: [a, b], rules: RULES } : null };
+    const match = this.result(f);
+    return { match, data: match.replayable ? { fighters: [this.version(f.a_version)!, this.version(f.b_version)!], rules: RULES } : null };
   }
 }

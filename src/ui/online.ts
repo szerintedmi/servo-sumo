@@ -1,37 +1,57 @@
 import type { Design } from '../core/design.ts';
-import type { MatchRecord, ReplayData } from '../store/types.ts';
-import type { exportRobot } from '../store/transfer.ts';
+import type { Fighter } from '../core/match.ts';
+import { exportRobot } from '../store/transfer.ts';
+import type { MatchRecord, ReplayData, RobotRecord } from '../store/types.ts';
 
 /** What the server (server/app.ts) answers. */
 export type ProviderId = 'google' | 'github';
 export interface Me { player: { id: string; name: string; linked: ProviderId[] } | null; providers: ProviderId[]; game: string }
-export interface OnlineRobot { id: string; name: string; elo: number; wins: number; losses: number; draws: number; matches: number; /** false: the game has changed and it needs an update. */ ready: boolean; owner: 'me' | 'house' | 'other'; player: string | null; design: Design }
+export interface OnlineRobot {
+  id: string; name: string; elo: number; wins: number; losses: number; draws: number; matches: number;
+  /** On the leaderboard now. */
+  active: boolean;
+  owner: 'me' | 'house' | 'other'; player: string | null; design: Design;
+  /** For the player's own robots: which robot in the garage it is. */
+  source: string | null;
+}
+/** `form`: its latest results, oldest first. */
+export type RankedRobot = OnlineRobot & { form: ('win' | 'loss' | 'draw')[] };
 export interface OnlineFight { match: MatchRecord; data: ReplayData | null }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response;
-  try { r = await fetch(`/api/${path}`, { method, ...(body !== undefined && { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }) }); }
+  try { r = await fetch(`/api/${path}`, { method, ...(method === 'GET' && { signal: AbortSignal.timeout(8000) }), ...(body !== undefined && { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }) }); }
   catch { throw new Error('The server cannot be reached. Check your connection.'); }
   // Something else answers when the page runs without its server.
-  if (!r.headers.get('content-type')?.includes('json')) throw new Error('The online ranking is not available here.');
+  if (!r.headers.get('content-type')?.includes('json')) throw new Error('The leaderboard is not available here.');
   const v = await r.json();
+  // Signed out or deleted in another tab.
+  if (r.status === 401) dispatchEvent(new Event('signed-out'));
   if (!r.ok) throw new Error((v as { error?: string }).error ?? `The server answered ${r.status}.`);
   return v as T;
 }
-const file = (r: Parameters<typeof exportRobot>[0], pack: typeof exportRobot) => ({ robot: JSON.parse(pack(r)) });
-
 export const online = {
   me: () => call<Me>('GET', 'me'),
   join: (name: string) => call<Me>('POST', 'guest', { name }),
   rename: (name: string) => call<Me>('PATCH', 'me', { name }),
   signOut: () => call('POST', 'logout'),
   forget: () => call('DELETE', 'me'),
-  board: () => call<OnlineRobot[]>('GET', 'board'),
+  board: () => call<RankedRobot[]>('GET', 'board'),
   mine: () => call<OnlineRobot[]>('GET', 'robots'),
   fights: () => call<MatchRecord[]>('GET', 'fights'),
   fight: (id: string) => call<OnlineFight>('GET', `fights/${encodeURIComponent(id)}`),
-  enter: (r: Parameters<typeof exportRobot>[0], pack: typeof exportRobot) => call<OnlineRobot>('POST', 'robots', file(r, pack)),
-  update: (id: string, r: Parameters<typeof exportRobot>[0], pack: typeof exportRobot) => call<OnlineRobot>('PUT', `robots/${id}`, file(r, pack)),
-  retire: (id: string) => call('DELETE', `robots/${id}`),
-  challenge: (id: string) => call<OnlineFight>('POST', `robots/${id}/fight`),
+  /** Takes a robot off the leaderboard. */
+  retire: (id: string) => call('DELETE', `robots/${encodeURIComponent(id)}`),
+  fighter: (id: string) => call<Fighter>('GET', `robots/${encodeURIComponent(id)}`),
+  /** A ranked fight. The robot goes along as it is now, so the leaderboard always has its latest build and training. */
+  challenge: (r: RobotRecord) => call<OnlineFight>('POST', `robots/${encodeURIComponent(r.id)}/fight`, { robot: JSON.parse(exportRobot(r)) }),
 };
+
+export interface Standings { board: RankedRobot[]; mine: OnlineRobot[]; /** The leaderboard entry of a robot in the garage or a house robot. */ of(r: Pick<RobotRecord, 'id' | 'owner'>): OnlineRobot | undefined }
+/** Everyone's ratings, or null while the server can't be reached: the garage and friendly fights work without it. */
+export async function standings(): Promise<Standings | null> {
+  try {
+    const [board, mine] = await Promise.all([online.board(), online.mine()]);
+    return { board, mine, of: r => (r.owner === 'me' ? mine.find(x => x.source === r.id) : board.find(x => x.id === r.id)) };
+  } catch (e) { console.warn('No ratings.', e); return null; }
+}

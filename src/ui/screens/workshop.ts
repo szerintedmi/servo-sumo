@@ -1,6 +1,6 @@
 import { CanvasTexture, EdgesGeometry, LineBasicMaterial, LineSegments, Sprite, SpriteMaterial, SRGBColorSpace, Vector3 } from 'three';
 import { Arena } from '../../core/arena.ts';
-import { type Design, designStats, getNode, mirrorPath, type PartNode, PARTS, type PartType, setNode, type Size, type SlotName, validateDesign } from '../../core/design.ts';
+import { type Design, designStats, getNode, hasSlot, mirrorPath, type PartNode, PARTS, type PartType, setNode, type Size, type SlotName, validateDesign } from '../../core/design.ts';
 import { slotPose } from '../../core/fit.ts';
 import { loadPhysics } from '../../core/physics.ts';
 import { adaptBrain, type Brain } from '../../core/policy.ts';
@@ -11,7 +11,7 @@ import { heading } from '../portrait.ts';
 import { massProblem, motorsOf, PAINT, paintOf, SIZE_NAME, slotName, toughness, untrainedNote } from '../robot-info.ts';
 import type { Screen } from '../screen.ts';
 import { Dohyo, RobotMeshes, Stage } from '../stage.ts';
-import { missing, robotHeader } from '../widgets.ts';
+import { missing, robotHeader, unusable } from '../widgets.ts';
 
 const join = (path: string, slot: string) => (path ? `${path}.${slot}` : slot);
 const parentOf = (path: string) => path.split('.').slice(0, -1).join('.');
@@ -31,6 +31,7 @@ function plusSign(): CanvasTexture {
 export async function workshopScreen([id]: string[]): Promise<Screen> {
   const [mj, robot] = await Promise.all([loadPhysics(), store.robot(id)]);
   if (!robot || robot.owner !== 'me') throw missing();
+  if (robot.unusable) throw unusable();
   let saved = robot, design: Design = structuredClone(robot.design), selected = '', mirror = true, history: Design[] = [];
   const paint = PAINT[paintOf(robot.id)];
   const changed = () => JSON.stringify(design) !== JSON.stringify(saved.design);
@@ -96,12 +97,12 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
   });
 
   // ---- editing
-  /** Applies an edit to a path and, when mirroring, to its twin on the other side if that exists. */
+  /** Applies an edit to a path and, when mirroring, to its twin on the other side if that has such a slot. */
   function edit(path: string, fn: (d: Design, path: string) => Design | null) {
     const twin = mirror ? mirrorPath(path) : null;
     let next = fn(design, path);
     if (!next) return;
-    if (twin && getNode(next, parentOf(twin))) next = fn(next, twin) ?? next;
+    if (twin && hasSlot(next, twin)) next = fn(next, twin) ?? next;
     apply(next, true);
   }
   function apply(next: Design, keep: boolean) {
@@ -143,7 +144,7 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
     const twin = selected && mirror ? mirrorPath(selected) : null;
     fill(picker,
       h('h2', {}, slot && parent ? slotName(slot, parent, parentOf(selected) ? slotOf(parentOf(selected)) : null) : 'Middle'),
-      twin && getNode(design, parentOf(twin)) ? h('p', { class: 'quiet' }, 'Changes both sides.') : null,
+      twin && hasSlot(design, twin) ? h('p', { class: 'quiet' }, 'Changes both sides.') : null,
       n ? segmented('Size', (['s', 'm', 'l'] as Size[]).map(s => ({ value: s, label: SIZE_NAME[s], hint: `${PARTS[n.type].cost[s]} points` })), n.size, size => patch(n.type, { size })) : null,
       n?.type === 'segment' ? segmented('Bends', [{ value: 'pitch', label: 'Up and down' }, { value: 'yaw', label: 'Left and right' }], n.axis ?? 'pitch', axis => patch('segment', { axis })) : null,
       n?.type === 'core' ? h('p', {}, PARTS.core.blurb) : null,

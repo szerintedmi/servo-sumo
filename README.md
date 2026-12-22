@@ -5,13 +5,13 @@ Build a robot from a parts kit, train it in your browser, and fight other robots
 ```sh
 bun install
 bun run dev         # then open the address it prints
-bun run dev:server  # in a second terminal, for the online ranking
+bun run dev:server  # in a second terminal, for ranked fights and the leaderboard
 ```
 
 Needs [Bun](https://bun.sh). Use `bun run test`, not `bun test`, which is Bun's own test runner.
 
-Everything runs locally: MuJoCo (WebAssembly) for physics, evolution strategies in Web Workers for training, three.js for
-the picture, IndexedDB for saved robots, fights and Elo.
+Building, training and friendly fights run in the browser: MuJoCo (WebAssembly) for physics, evolution strategies in Web
+Workers for training, three.js for the picture, IndexedDB for saved robots. Ranked fights and the leaderboard need the server.
 
 ## Rules
 
@@ -31,9 +31,9 @@ The numbers live in `src/core/rules.ts` and the part costs in `src/core/design.t
 |---|---|
 | `src/core/` | The game without a browser: parts, physics world, brains, training, Elo. Runs in Bun, workers and the page. |
 | `src/workers/` | Spreads training over Web Workers (or worker threads, for the scripts). |
-| `src/store/` | Saved robots and fights behind a small async interface, so a server can replace IndexedDB. |
+| `src/store/` | The garage: saved robots in IndexedDB, and robot files. |
 | `src/ui/` | Screens and 3D view. |
-| `server/` | The online ranking: players, sign-in, entered robots, fights. Bun and SQLite. |
+| `server/` | The leaderboard: players, sign-in, ranked robots and fights. Bun and SQLite. |
 | `deploy/` | Production container and VPS scripts: [docs/deploy.md](docs/deploy.md). |
 | `scripts/` | House robot training and balance experiments. |
 | `public/house-brains.json` | Trained house robots, written by the scripts. |
@@ -63,12 +63,17 @@ bun scripts/explore.ts --seed 1 --count 6 --out runs.jsonl   # random builds; th
 bun scripts/playoff.ts --from runs.jsonl                     # the best random builds against each other and the house
 ```
 
-## The online ranking
+## The leaderboard
 
-- Training runs in the player's browser. They enter a copy of a robot; the server checks it, picks the opponent and seed, runs the
+- There is one, on the server, and every ranked fight counts for it. Friendly fights run in the browser against any robot and never count.
+- A ranked fight sends the robot along as it is in the garage. The server checks it, picks the opponent and seed, runs the
   fight, and stores the result with both ratings. The browser gets the fighters and the seed and shows the same fight.
-- Players start with just a name, kept by a cookie. Google or GitHub sign-in makes it last; only the provider's user id is stored.
-- A replay contains both brains, so a determined player can copy a rival's robot.
+- A robot joins with its first ranked fight. Each player can have five on the leaderboard; one taken off keeps its Elo and returns
+  with its next ranked fight.
+- Players start as guests with just a name, kept by a cookie. Signing in with Google or GitHub makes it last; only the provider's
+  user id is stored. Each account has one of the two. A guest's robots come along into an existing account as far as there is
+  room; the rest are kept off the leaderboard.
+- Replays and friendly fights hand out both brains, so a determined player can copy a rival's robot.
 - After a change to the physics or rules, old replays are no longer shown, and robots that no longer pass the checks sit out until
-  they are updated.
+  their next ranked fight. Garage robots with parts that no longer exist are not converted: they can only be exported or deleted.
 - Faster computers train more. Accepted for now.

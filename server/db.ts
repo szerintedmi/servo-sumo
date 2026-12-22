@@ -33,6 +33,13 @@ CREATE INDEX fights_at ON fights(at);
 CREATE INDEX fights_a ON fights(a_robot, at);
 CREATE INDEX fights_b ON fights(b_robot, at);
 CREATE INDEX fights_player ON fights(player_id, at);
+`, `
+-- One leaderboard: a robot now enters by fighting, and source is its id in the player's garage. Older entries can't be
+-- matched to a garage robot, so the leaderboard starts over. Accounts stay.
+DELETE FROM fights;
+DELETE FROM robots;
+ALTER TABLE robots ADD COLUMN source TEXT;
+CREATE INDEX robots_source ON robots(player_id, source);
 `];
 
 export function openDb(path: string): Database {

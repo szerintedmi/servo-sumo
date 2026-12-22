@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type Design, getNode, mirrorPath, type PartNode, setNode, validateDesign } from '../src/core/design.ts';
+import { type Design, getNode, hasSlot, mirrorPath, type PartNode, setNode, validateDesign } from '../src/core/design.ts';
 import { HOUSE } from '../src/core/house.ts';
 import { SIMPLE_RULES } from '../src/core/rules.ts';
 
@@ -87,5 +87,16 @@ describe('mirrorPath', () => {
 
   it('returns null on the centre line', () => {
     for (const p of ['', 'front', 'back', 'top', 'front.front.top']) expect(mirrorPath(p), p).toBeNull();
+  });
+});
+
+describe('hasSlot', () => {
+  it('knows which slots the part at a path has', () => {
+    const d = core({ fl: { type: 'frame', size: 's', slots: { left: wheel } }, fr: wheel });
+    expect(hasSlot(d, 'fl')).toBe(true);
+    expect(hasSlot(d, 'fl.left')).toBe(true);
+    // The mirror image of fl.left: a wheel carries nothing.
+    expect(hasSlot(d, mirrorPath('fl.left')!)).toBe(false);
+    expect(hasSlot(d, 'bl.left')).toBe(false);
   });
 });

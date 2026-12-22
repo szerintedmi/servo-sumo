@@ -1,5 +1,6 @@
 import type { Database } from 'bun:sqlite';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { LIMITS } from './limits.ts';
 import type { ProviderId } from './oauth.ts';
 
 export interface Player { id: string; name: string }
@@ -15,6 +16,8 @@ export class Players {
     return p;
   }
   rename(id: string, name: string) { this.db.query('UPDATE players SET name = ? WHERE id = ?').run(name, id); }
+  /** Empty until someone who signed in without playing first has chosen one. */
+  name(id: string): string { return (this.db.query('SELECT name FROM players WHERE id = ?').get(id) as { name: string }).name; }
   linked(id: string): ProviderId[] { return (this.db.query('SELECT DISTINCT provider FROM identities WHERE player_id = ? ORDER BY provider').all(id) as { provider: ProviderId }[]).map(r => r.provider); }
 
   /** Returns the secret for the cookie. */
@@ -30,25 +33,34 @@ export class Players {
   }
 
   /**
-   * Someone proved who they are at a provider. Known: that account, and a guest's robots come along. New: the account
-   * they are using now, or a fresh one.
+   * Someone proved who they are at a provider. Known: that account, and a guest's robots come along. New: a guest's
+   * account becomes theirs, anyone else gets a fresh one, which has no name until they choose it.
    */
   arrive(provider: ProviderId, subject: string, now: Player | null): string {
+    // One with its own sign-in belongs to somebody, so it is neither folded in nor given a second one.
+    const guest = now && !this.linked(now.id).length ? now : null;
     return this.db.transaction(() => {
       const known = this.db.query('SELECT player_id FROM identities WHERE provider = ? AND subject = ?').get(provider, subject) as { player_id: string } | null;
       if (known) {
-        // Only a guest account is folded in: one with its own sign-in belongs to somebody.
-        if (now && now.id !== known.player_id && !this.linked(now.id).length) {
-          this.db.query('UPDATE robots SET player_id = ? WHERE player_id = ?').run(known.player_id, now.id);
-          this.db.query('UPDATE fights SET player_id = ? WHERE player_id = ?').run(known.player_id, now.id);
-          this.db.query('DELETE FROM players WHERE id = ?').run(now.id);
+        if (guest && guest.id !== known.player_id) {
+          this.benchExtra(known.player_id, guest.id);
+          this.db.query('UPDATE robots SET player_id = ? WHERE player_id = ?').run(known.player_id, guest.id);
+          this.db.query('UPDATE fights SET player_id = ? WHERE player_id = ?').run(known.player_id, guest.id);
+          this.db.query('DELETE FROM players WHERE id = ?').run(guest.id);
         }
         return known.player_id;
       }
-      const id = now?.id ?? this.create('New player').id;
+      const id = guest?.id ?? this.create('').id;
       this.db.query('INSERT INTO identities (provider, subject, player_id, created_at) VALUES (?, ?, ?, ?)').run(provider, subject, id, Date.now());
       return id;
     })();
+  }
+  /** Takes guest robots off the leaderboard that the account has no room for, or already has from the same garage robot. The best ones stay. */
+  private benchExtra(account: string, guest: string) {
+    const active = (id: string) => this.db.query('SELECT id, source FROM robots WHERE player_id = ? AND retired = 0 ORDER BY elo DESC, created_at').all(id) as { id: string; source: string | null }[];
+    const has = active(account), known = new Set(has.map(r => r.source));
+    let room = LIMITS.robots - has.length;
+    for (const r of active(guest)) if (known.has(r.source) || room-- <= 0) this.db.query('UPDATE robots SET retired = 1 WHERE id = ?').run(r.id);
   }
   /** Removes the person and their robots. Results of past fights stay, without their id. */
   forget(id: string) {

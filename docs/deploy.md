@@ -10,7 +10,7 @@ One container next to CallSitter on its OVH VPS, reached through its own Cloudfl
 | Tunnel | `servo-sumo-tunnel.service`, `/etc/cloudflared/servo-sumo.yml` |
 | Deploy user | `sumo-deploy`, whose key can only run `/usr/local/bin/sumo-deploy` |
 
-A push to `main` runs the checks, builds the image, and deploys that exact image. `sumo-deploy` copies the database, replaces the container and waits until it is healthy; if it isn't, the previous release comes back. The site is away for a few seconds. Database changes are not undone by a rollback.
+A push to `main` runs the checks and builds the image at the same time, and deploys that exact image once both have succeeded. `sumo-deploy` copies the database, replaces the container and waits until it is healthy; if it isn't, the previous release comes back. The site is away for a few seconds. Database changes are not undone by a rollback.
 
 ## Set up once
 

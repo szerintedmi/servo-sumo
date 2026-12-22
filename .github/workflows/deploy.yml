@@ -1,4 +1,4 @@
-# Push to main → CI → image to GHCR (by commit SHA) → deploy that exact digest to the VPS over SSH
+# Push to main → CI, and meanwhile the image to GHCR (by commit SHA) → if both succeed, deploy that exact digest to the VPS over SSH
 # through Cloudflare Tunnel + Access (docs/deploy.md). The deploy job is skipped until the
 # DEPLOY_SSH_HOST repository variable is set.
 name: Deploy
@@ -28,8 +28,8 @@ jobs:
   ci:
     uses: ./.github/workflows/ci.yml
 
+  # Built while CI runs. Only the deploy job puts it anywhere, and that waits for CI.
   image:
-    needs: ci
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -66,7 +66,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   deploy:
-    needs: image
+    needs: [ci, image]
     if: github.ref == 'refs/heads/main' && vars.DEPLOY_SSH_HOST != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10

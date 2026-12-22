@@ -44,8 +44,9 @@ jobs:
       matrix:
         # Replays store only a seed, so every engine must fight the same fight.
         include:
-          - { run: "bun run check:engines", install: "chromium firefox webkit" }
-          - { run: "bun run test:e2e", install: chromium }
+          # Only WebKit needs packages the runner lacks. For Chromium, --with-deps would add just fonts, over a sometimes very slow apt mirror.
+          - { run: "bun run check:engines", install: "--with-deps --only-shell chromium firefox webkit" }
+          - { run: "bun run test:e2e", install: "--only-shell chromium" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,7 +62,7 @@ jobs:
         with:
           bun-version: ${{ steps.bun.outputs.version }}
       - run: bun install --frozen-lockfile
-      - run: bunx playwright install --with-deps ${{ matrix.install }}
+      - run: bunx playwright install ${{ matrix.install }}
       - run: ${{ matrix.run }}
 
   image:

@@ -1,10 +1,11 @@
 import { readFile } from 'node:fs/promises';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { validateDesign } from '../../src/core/design.ts';
 import { HOUSE } from '../../src/core/house.ts';
 import { robotXml } from '../../src/core/mjcf.ts';
 import { newBrain } from '../../src/core/policy.ts';
 import { Rng } from '../../src/core/rng.ts';
+import { test } from './setup.ts';
 
 /** Stand-in house brains that twitch at random, so these tests don't depend on how the real ones were last trained. */
 const houseBrains = JSON.stringify({ robots: Object.fromEntries(HOUSE.map((h, i) => {
@@ -284,7 +285,7 @@ test('mirroring skips a twin that has no such slot', async ({ page }) => {
   await expect(page.locator('.verdict')).toContainText('Allowed in the ring');
 });
 
-test('export and import, and refuse damaged files', async ({ page }) => {
+test('export and import, and refuse a damaged file', async ({ page }) => {
   await create(page, 'Traveller', 'spider');
   await toGarage(page);
   await page.getByRole('button', { name: 'More for Traveller' }).click();
@@ -303,17 +304,9 @@ test('export and import, and refuse damaged files', async ({ page }) => {
   await expect(card(page, 'Traveller')).toHaveCount(1);
   await expect(card(page, 'Traveller')).toContainText(`${robot.brain.generations} rounds`);
 
-  const broken: [unknown, RegExp][] = [
-    [{ ...robot, brain: { ...robot.brain, theta: robot.brain.theta.slice(1) } }, /wrong length/],
-    [{ ...robot, brain: { ...robot.brain, theta: robot.brain.theta.map((x: number, i: number) => (i ? x : null)) } }, /invalid numbers/],
-    [{ ...robot, design: { root: { type: 'core', size: 'm', slots: { front: { type: 'constructor', size: 'm' } } } } }, /does not know/],
-    [{ ...robot, design: { root: { type: 'core', size: 'm', slots: { front: { type: 'core', size: 'm' } } } } }, /can't go in/],
-    ['nonsense', /not a robot file/],
-  ];
-  for (const [bad, why] of broken) {
-    await load(typeof bad === 'string' ? bad : JSON.stringify(bad));
-    await expect(page.getByRole('alert').filter({ hasText: why })).toBeVisible();
-  }
+  // Every reason to refuse a file is in transfer.test.ts.
+  await load(JSON.stringify({ ...robot, brain: { ...robot.brain, theta: robot.brain.theta.slice(1) } }));
+  await expect(page.getByRole('alert').filter({ hasText: /wrong length/ })).toBeVisible();
   await expect(card(page, 'Traveller')).toHaveCount(1);
 });
 

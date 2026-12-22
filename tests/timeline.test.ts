@@ -1,5 +1,5 @@
-import { expect, test } from '@playwright/test';
-import { Snapshots } from '../../src/ui/timeline.ts';
+import { expect, test } from 'vitest';
+import { Snapshots } from '../src/ui/timeline.ts';
 
 test('the timeline keeps the first and newest brains and thins the rest evenly', () => {
   const s = new Snapshots(60);

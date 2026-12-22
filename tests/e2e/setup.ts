@@ -11,6 +11,13 @@ export const stopDrawing = (context: BrowserContext) => context.addInitScript(()
   gl.drawArrays = gl.drawElements = gl.drawArraysInstanced = gl.drawElementsInstanced = gl.drawRangeElements = () => {};
 });
 
+/**
+ * Swaps the training workers for one that answers with made-up scores after a moment, so a round takes about a third of a
+ * second on any computer. All else about training stays real. Whether robots learn is for training.test.ts and protocol.test.ts.
+ */
+const fakeTraining = (context: BrowserContext) => context.route('**/assets/browser-worker-*.js', r => r.fulfill({ contentType: 'text/javascript',
+  body: `onmessage = ({ data: r }) => setTimeout(() => postMessage({ id: r.id, scores: r.candidates?.map(c => (c.seed ?? 0) % 7) }), 100);` }));
+
 export const test = base.extend<object, { server: string }>({
   /**
    * The real server with an empty database, one for each worker. Ranked opponents are drawn at random, so on a shared one a test
@@ -31,6 +38,10 @@ export const test = base.extend<object, { server: string }>({
     } finally { server.kill('SIGKILL'); await ended; }
   }, { scope: 'worker' }],
   baseURL: async ({ server }, use) => { await use(server); },
-  /** Nothing is drawn unless a test is tagged @drawn, as those that take screenshots are. */
-  context: async ({ context }, use, info) => { if (!info.tags.includes('@drawn')) await stopDrawing(context); await use(context); },
+  /** Nothing is drawn unless a test is tagged @drawn, as those that take screenshots are, and training is made up unless it is tagged @trained. */
+  context: async ({ context }, use, info) => {
+    if (!info.tags.includes('@drawn')) await stopDrawing(context);
+    if (!info.tags.includes('@trained')) await fakeTraining(context);
+    await use(context);
+  },
 });

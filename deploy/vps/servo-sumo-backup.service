@@ -1,0 +1,7 @@
+[Unit]
+Description=Servo Sumo nightly database copy (/var/lib/servo-sumo/backups)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/sumo-deploy backup

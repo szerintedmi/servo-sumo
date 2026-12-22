@@ -1,0 +1,8 @@
+# /etc/servo-sumo/deploy.conf, read by bootstrap.sh and sumo-deploy (shell syntax).
+IMAGE_REPO=ghcr.io/szerintedmi/servo-sumo
+GHCR_USER=szerintedmi
+# Public half of the GitHub Actions deploy key. Not CallSitter's.
+DEPLOY_PUBKEY=""
+# cloudflared tunnel create servo-sumo; its JSON goes to /etc/cloudflared/<TUNNEL_ID>.json
+TUNNEL_ID=""
+PUBLIC_HOST=sumo.geekmango.com

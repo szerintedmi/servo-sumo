@@ -1,0 +1,7 @@
+# Written to /etc/cloudflared/servo-sumo.yml by bootstrap.sh. Its own tunnel, so changes here never drop CallSitter's calls.
+tunnel: __TUNNEL_ID__
+credentials-file: /etc/cloudflared/__TUNNEL_ID__.json
+ingress:
+  - hostname: __PUBLIC_HOST__
+    service: http://127.0.0.1:8790
+  - service: http_status:404

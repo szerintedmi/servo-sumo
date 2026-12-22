@@ -5,10 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "dev:server": "PUBLIC_URL=http://localhost:5173 bun --watch server/main.ts",
+    "build": "bun run typecheck && vite build",
+    "start": "bun server/main.ts",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p server",
     "test": "vitest run",
+    "test:server": "bun test tests/server",
     "test:e2e": "playwright test",
     "check:engines": "bun scripts/engines.ts",
     "train:house": "bun scripts/train-house.ts",
@@ -20,6 +23,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
+    "@types/bun": "^1.5.0",
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
     "typescript": "^7.1.2",

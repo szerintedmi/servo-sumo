@@ -5,6 +5,7 @@ Build a robot from a parts kit, train it in your browser, and fight other robots
 ```sh
 bun install
 bun run dev         # then open the address it prints
+bun run dev:server  # in a second terminal, for the online ranking
 ```
 
 Needs [Bun](https://bun.sh). Use `bun run test`, not `bun test`, which is Bun's own test runner.
@@ -29,13 +30,15 @@ The numbers live in `src/core/rules.ts` and the part costs in `src/core/design.t
 | `src/workers/` | Spreads training over Web Workers (or worker threads, for the scripts). |
 | `src/store/` | Saved robots and fights behind a small async interface, so a server can replace IndexedDB. |
 | `src/ui/` | Screens and 3D view. |
+| `server/` | The online ranking: players, sign-in, entered robots, fights. Bun and SQLite. |
+| `deploy/` | Production container and VPS scripts: [docs/deploy.md](docs/deploy.md). |
 | `scripts/` | House robot training and balance experiments. |
 | `public/house-brains.json` | Trained house robots, written by the scripts. |
 
 **Brains** are small networks (16 hidden units) that act 50 times a second. They get exact positions, not simulated
 sensors: own tilt and motion, motor angles, where the opponent is, and how near the edge is. Fights replay exactly from
-their seed within one JavaScript engine. Node (Chrome's engine) and Bun (Safari's) round `Math.sin` and `Math.tanh`
-differently and fights amplify it, so the same seed can end differently there. Expect the same between Chrome and Safari.
+their seed in every browser. Engines round `Math.sin`, `tanh` and others differently, so fight code uses `src/core/math.ts` instead
+(a test insists on it), and `bun run check:engines` compares Bun, Node, Chromium, Firefox and WebKit.
 
 **Changing the physics or a brain's inputs** (`mjcf.ts`, `arena.ts`, `policy.ts`) makes trained brains worse or
 unusable, so retrain the house robots afterwards.
@@ -44,6 +47,7 @@ unusable, so retrain the house robots afterwards.
 
 ```sh
 bun run test                # core unit tests, about 3 s
+bun run test:server         # accounts, sign-in and ranked fights
 bun run test:e2e            # plays the built game in Chromium (bunx playwright install chromium)
 bun run tournament --n 40 [--rules simple] [--set '{"timeLimit":30}'] [--write]   # --write stores house Elo
 bun run train:house --drill spar --gens 10     # one more round for the house robots; also --drill move, push
@@ -52,10 +56,12 @@ bun scripts/ablate.ts --robot dozer              # which part makes it win?
 bun scripts/explore.ts --seed 1 --count 6 --out runs.jsonl   # random builds; then --report runs.jsonl
 ```
 
-## Before going online
+## The online ranking
 
-- Run ranked fights on the server from uploaded designs and brains; the client's result can't be trusted. Send back
-  recorded poses, not just the seed: a Bun server and a Chrome page would replay the same seed differently.
-  `validateDesign`, the brain checks in `src/store/transfer.ts` and `Match` already run without a page.
-- Faster computers train more. Cap ranked training by rounds, or accept it.
-- Sensors as parts (a forward eye, an edge detector) would add another way for builds to differ.
+- Training runs in the player's browser. They enter a copy of a robot; the server checks it, picks the opponent and seed, runs the
+  fight, and stores the result with both ratings. The browser gets the fighters and the seed and shows the same fight.
+- Players start with just a name, kept by a cookie. Google or GitHub sign-in makes it last; only the provider's user id is stored.
+- A replay contains both brains, so a determined player can copy a rival's robot.
+- After a change to the physics or rules, old replays are no longer shown, and robots that no longer pass the checks sit out until
+  they are updated.
+- Faster computers train more. Accepted for now.

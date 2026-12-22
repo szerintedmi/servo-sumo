@@ -1,0 +1,16 @@
+[Unit]
+Description=Cloudflare Tunnel (Servo Sumo)
+After=network-online.target
+Wants=network-online.target
+# CallSitter's nightly maintenance upgrades cloudflared and restarts its own tunnel; this one follows along.
+PartOf=cloudflared.service
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/cloudflared --no-autoupdate --config /etc/cloudflared/servo-sumo.yml tunnel run
+Restart=always
+RestartSec=5s
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target

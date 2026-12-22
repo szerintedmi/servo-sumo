@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Deploys and operates Servo Sumo on the VPS (docs/deploy.md). Runs as root: from the GitHub Actions deploy key (through
+# sumo-deploy-ssh and sudo), from you, and from the nightly backup timer. A shorter sibling of callsitter-deploy.
+#
+#   deploy <IMAGE_REPO>@sha256:<digest>   pull (registry token on stdin), back up, replace, wait for healthy; else roll back
+#   rollback | status | backup
+set -euo pipefail
+umask 077
+
+CONF=/etc/servo-sumo/deploy.conf
+# shellcheck source=/dev/null
+[[ -r $CONF ]] && . "$CONF"
+: "${IMAGE_REPO:?set IMAGE_REPO in $CONF}"
+GHCR_USER=${GHCR_USER:-github-actions}
+KEEP_RELEASES=${KEEP_RELEASES:-5}
+KEEP_BACKUPS=${KEEP_BACKUPS:-10}
+DIR=/opt/servo-sumo
+RELEASES=$DIR/releases   # image refs, oldest first; the last line is running
+BACKUPS=/var/lib/servo-sumo/backups
+
+log() { printf '[%s] %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
+die() { log "error: $*" >&2; exit 1; }
+compose() { docker compose --project-directory "$DIR" -f "$DIR/compose.yaml" "$@"; }
+running() { [[ -f $DIR/compose.yaml && -n $(compose ps -q --status running sumo 2>/dev/null) ]]; }
+current() { if [[ -s $RELEASES ]]; then tail -n1 "$RELEASES"; fi; }
+previous() { if [[ -s $RELEASES ]]; then tac "$RELEASES" | awk '!seen[$0]++' | sed -n 2p; fi; }
+revision() { docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$1" 2>/dev/null || true; }
+copy_db() { if running; then compose exec -T sumo bun scripts/backup-db.ts "/data/backups/$1"; else log "not running: no backup"; fi; }
+
+pull() {
+  local ref=$1 token=$2 cfg out
+  if docker image inspect "$ref" >/dev/null 2>&1; then return; fi
+  # A throwaway Docker config, so the short-lived token is never kept here.
+  cfg=$(mktemp -d)
+  if [[ -n $token ]]; then
+    out=$(printf '%s' "$token" | DOCKER_CONFIG=$cfg docker login ghcr.io -u "$GHCR_USER" --password-stdin 2>&1) || { rm -rf "$cfg"; die "registry login failed: $out"; }
+  fi
+  DOCKER_CONFIG=$cfg docker pull -q "$ref" >/dev/null || { rm -rf "$cfg"; die "pull failed: $ref"; }
+  rm -rf "$cfg"
+}
+
+# Starts a release with the Compose file from its own image.
+start() {
+  local cid
+  cid=$(docker create "$1")
+  docker cp "$cid:/app/deploy/compose.yaml" "$DIR/compose.yaml.tmp" >/dev/null
+  docker rm "$cid" >/dev/null
+  mv "$DIR/compose.yaml.tmp" "$DIR/compose.yaml"
+  printf 'SUMO_IMAGE=%s\n' "$1" >"$DIR/.env"
+  compose up -d --wait --wait-timeout 120 sumo
+}
+
+prune() {
+  local keep img
+  keep=$(tac "$RELEASES" | awk '!seen[$0]++' | head -n "$KEEP_RELEASES")
+  while read -r img; do
+    [[ -z $img ]] || grep -qxF "$img" <<<"$keep" || docker rmi "$img" >/dev/null 2>&1 || true
+  done < <(docker image ls --digests --format '{{.Repository}}@{{.Digest}}' "$IMAGE_REPO")
+  find "$BACKUPS" -maxdepth 1 -name 'pre-deploy-*.db' -printf '%T@ %p\n' | sort -rn | tail -n +"$((KEEP_BACKUPS + 1))" | cut -d' ' -f2- | xargs -r rm -f --
+}
+
+cmd_deploy() {
+  local ref=${1:-} token="" prev failed
+  [[ $ref =~ ^${IMAGE_REPO}@sha256:[0-9a-f]{64}$ ]] || die "usage: deploy ${IMAGE_REPO}@sha256:<digest>"
+  [[ -t 0 ]] || token=$(head -c 4096 || true)
+  exec 9>/run/sumo-deploy.lock
+  flock -n 9 || die "another sumo-deploy is running"
+  prev=$(current)
+  if [[ $ref == "$prev" ]] && running; then log "already running $ref"; return; fi
+  log "pulling $ref"
+  pull "$ref" "$token"
+  copy_db "pre-deploy-$(date -u +%Y%m%dT%H%M%SZ).db" || die "backup failed, nothing changed"
+  log "starting $(revision "$ref")"
+  if start "$ref"; then
+    echo "$ref" >>"$RELEASES"
+    prune
+    log "deployed $(revision "$ref")"
+    return
+  fi
+  # Kept here, not printed: the Actions log of a public repository is public.
+  failed="$DIR/failed-$(date -u +%Y%m%dT%H%M%SZ).log"
+  compose logs --no-log-prefix --tail 200 sumo >"$failed" 2>&1 || true
+  log "the new release is not healthy; its log: sudo cat $failed"
+  if [[ -n $prev ]]; then log "going back to $prev"; start "$prev" || log "the old release is not healthy either"; fi
+  exit 1
+}
+
+case ${1:-} in
+  deploy) shift; cmd_deploy "$@" ;;
+  rollback)
+    prev=$(previous)
+    [[ -n $prev ]] || die "there is no earlier release"
+    log "database changes are not undone"
+    cmd_deploy "$prev" </dev/null ;;
+  status)
+    echo "release:  $(current)"
+    echo "revision: $(revision "$(current)")"
+    if [[ -f $DIR/compose.yaml ]]; then compose ps --format '{{.Name}}: {{.Status}}' sumo; fi ;;
+  backup) copy_db "nightly-$(date -u +%a).db" ;;
+  *) die "usage: sumo-deploy deploy <image@sha256:…> | rollback | status | backup" ;;
+esac

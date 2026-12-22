@@ -10,6 +10,7 @@ import { openDb } from '../../server/db.ts';
 import { gameVersion } from '../../server/game-version.ts';
 import { Busy, Physics } from '../../server/physics.ts';
 import { LIMITS } from '../../server/limits.ts';
+import { Players } from '../../server/players.ts';
 import { Ranked } from '../../server/ranked.ts';
 
 const ORIGIN = 'https://sumo.test', house = JSON.parse(readFileSync('public/house-brains.json', 'utf8')).robots;
@@ -30,11 +31,14 @@ const providers = (async (url: string, init?: RequestInit) => {
 /** A browser: keeps cookies and sends the page's origin. */
 class Visitor {
   jar = new Map<string, string>();
+  /** Whom the page shows. Follows the session unless a test holds on to it. */
+  shows: string | null = null;
   async send(method: string, path: string, data?: unknown, headers: Record<string, string> = {}) {
-    const r = await app(new Request(ORIGIN + path, { method, headers: { origin: ORIGIN, cookie: [...this.jar].map(c => c.join('=')).join('; '), ...headers }, body: data === undefined ? undefined : JSON.stringify(data) }));
+    const r = await app(new Request(ORIGIN + path, { method, headers: { origin: ORIGIN, cookie: [...this.jar].map(c => c.join('=')).join('; '), 'x-player': this.shows ?? this.id(), ...headers }, body: data === undefined ? undefined : JSON.stringify(data) }));
     for (const c of r.headers.getSetCookie()) { const [, k, v] = c.match(/^([^=]+)=([^;]*)/)!; if (v) this.jar.set(k, v); else this.jar.delete(k); }
     return r;
   }
+  id() { const t = this.jar.get('__Host-sid'); return (t && new Players(db).who(t)?.id) || ''; }
   async json(method: string, path: string, data?: unknown) { const r = await this.send(method, path, data); return { status: r.status, body: await r.json() as any }; }
   async signIn(provider: string, code: string) {
     const to = new URL((await this.send('GET', `/auth/${provider}`)).headers.get('location')!);
@@ -112,6 +116,27 @@ describe('players', () => {
     expect((await fight(b, 'a0', file('A0'))).status).toBe(201);
     expect((await fight(b, 'b0', file('Weak'))).status).toBe(409);
     expect(await active(b)).toHaveLength(LIMITS.robots);
+  });
+  test('one garage robot has one entry after a merge, whichever of the two is retired', async () => {
+    const a = await guest();
+    await fight(a); await a.signIn('google', 'p1');
+    const [first] = await mine(a), b = await guest('Phone');
+    await fight(b); await fight(b);
+    await b.signIn('google', 'p1');
+    await b.json('DELETE', `/api/robots/${first.id}`);
+    expect((await fight(b)).body.match.sides[0].id).toBe(first.id);
+    expect((await mine(b)).filter(r => r.source === 'r1')).toHaveLength(1);
+  });
+  test('a page that shows someone else can neither rename, delete nor fight', async () => {
+    const v = await guest('Ann');
+    await v.signIn('google', 'p1');
+    v.shows = v.id();
+    await v.signIn('google', 'p2');
+    expect((await v.json('PATCH', '/api/me', { name: 'Oops' })).status).toBe(412);
+    expect((await v.json('DELETE', '/api/me')).status).toBe(412);
+    expect((await fight(v)).status).toBe(412);
+    expect((await v.send('DELETE', '/api/me', undefined, { 'x-player': '' })).status).toBe(412);
+    expect(db.query('SELECT count(*) AS n FROM players').get()).toEqual({ n: 2 });
   });
   test('a forged or failed sign-in changes nothing', async () => {
     const v = await guest();
@@ -218,6 +243,18 @@ describe('ranked fights', () => {
     expect(await mine(v)).toMatchObject([{ active: false }]);
     db.run('UPDATE robots SET ready = 1 WHERE player_id IS NULL');
     for (let i = 0; i < LIMITS.robots; i++) expect((await fight(v, `new${i}`)).status).toBe(201);
+  });
+  test('a fight that fails publishes nothing', async () => {
+    const v = await guest(), brain = file().brain, broken = async () => { throw new Busy('busy'); };
+    ranked['physics'] = { weigh: async () => 3, fight: broken };
+    expect((await fight(v)).status).toBe(503);
+    expect(await mine(v)).toEqual([]);
+    ranked['physics'] = { weigh: async () => 3, fight: async () => result };
+    await fight(v);
+    const stored = () => db.query("SELECT r.*, v.brain FROM robots r JOIN versions v ON v.id = r.version_id WHERE r.source = 'r1'").get(), before = stored();
+    ranked['physics'] = { weigh: async () => 3, fight: broken };
+    expect((await fight(v, 'r1', { ...file('New'), brain: { ...brain, theta: brain.theta.map((x: number) => x + .01) } })).status).toBe(503);
+    expect(stored()).toEqual(before);
   });
   test('a busy server says so, and an account deleted during the check is not an error', async () => {
     const v = await guest(), weigh = (fn: () => Promise<number>) => { ranked['physics'] = { weigh: fn, fight: async () => result }; };

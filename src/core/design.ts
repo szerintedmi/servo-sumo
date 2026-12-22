@@ -96,8 +96,9 @@ export function hasSlot(d: Design, path: string): boolean {
   return !!parent && PARTS[parent.type].slots.includes(slot);
 }
 
-/** What makes a design unreadable for this version of the game, such as parts it doesn't know. Nothing may be built from it then. */
-export function structureErrors(d: Design): string[] {
+const MAX_DEPTH = 8;
+/** What is wrong with the part tree itself, such as parts this version of the game doesn't know. Too long a chain can be repaired in the workshop; pass Infinity to leave it out. */
+export function structureErrors(d: Design, maxDepth = MAX_DEPTH): string[] {
   const errs: string[] = [];
   const check = (n: PartNode, slot: SlotName | null, depth: number) => {
     // hasOwn: imported JSON may name inherited properties such as "constructor".
@@ -105,7 +106,7 @@ export function structureErrors(d: Design): string[] {
     if (!info) { errs.push(`Unknown part "${String(n?.type)}".`); return; }
     if (!Object.hasOwn(info.cost, n.size)) errs.push(`${info.label} has an unknown size.`);
     if (slot === null ? n.type !== 'core' : n.type === 'core') errs.push(`${info.label} can't go in the ${slot ?? 'root'} slot.`);
-    if (depth > 8) { errs.push('Parts are chained too deep.'); return; }
+    if (depth > maxDepth) { errs.push('Parts are chained too deep.'); return; }
     for (const [s, c] of Object.entries(n.slots ?? {})) {
       if (!info.slots.includes(s as SlotName)) errs.push(`${info.label} has no ${s} slot.`);
       else if (c) check(c, s as SlotName, depth + 1);

@@ -18,6 +18,8 @@ export class Refused extends Error { constructor(public status: number, message:
 const DAY = 86_400_000;
 
 interface Row { id: string; player_id: string | null; name: string; version_id: string; elo: number; wins: number; losses: number; draws: number; matches: number; ready: number; retired: number }
+/** A checked robot on its way into a ranked fight. `same`: just as it already is on the leaderboard. */
+interface Challenger { source: string; name: string; f: Fighter; same: boolean }
 interface FightRow { id: string; at: number; game: string; seed: number; a_robot: string; a_version: string; a_name: string; a_before: number; a_after: number; b_robot: string; b_version: string; b_name: string; b_before: number; b_after: number; winner: 0 | 1 | null; reason: Outcome['reason']; time: number; /** Both fighters are still stored. */ kept: number }
 
 export class Ranked {
@@ -69,13 +71,11 @@ export class Ranked {
       this.db.query('INSERT INTO versions (id, robot_id, design, brain, game, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(v, id, JSON.stringify(f.design), JSON.stringify(f.brain), this.game, now);
     })();
   }
-  /** The player's entry for one garage robot. After an account merge there can be two: the one on the leaderboard counts. */
-  private entry(player: string, source: string) {
-    return this.db.query('SELECT * FROM robots WHERE player_id = ? AND source = ? ORDER BY retired, updated_at DESC LIMIT 1').get(player, source) as Row | null;
-  }
+  /** The player's entry for one garage robot. */
+  private entry(player: string, source: string) { return this.db.query('SELECT * FROM robots WHERE player_id = ? AND source = ?').get(player, source) as Row | null; }
 
-  /** Puts a garage robot on the leaderboard, or brings its entry up to its latest build and training. `file` is what the garage exports. */
-  private async enter(player: string, source: string, file: string): Promise<Row> {
+  /** Reads and checks a garage robot before a fight. Stores nothing. `file` is what the garage exports. */
+  private async check(player: string, source: string, file: string): Promise<Challenger> {
     let r: ReturnType<typeof importRobot>;
     try { r = importRobot(file); } catch (e) { throw new Refused(400, (e as Error).message); }
     if (!r.brain) throw new Refused(400, 'Train this robot before a ranked fight.');
@@ -83,15 +83,25 @@ export class Ranked {
     const same = !!was?.ready && !!this.db.query('SELECT 1 FROM versions WHERE id = ? AND game = ? AND design = ? AND brain = ?').get(was.version_id, this.game, JSON.stringify(f.design), JSON.stringify(f.brain));
     const bad = same ? null : await this.problem(f.design, f.brain);
     if (bad) throw new Refused(400, bad);
-    // Read again and counted after the last wait, so nothing can slip under the limit meanwhile.
+    this.place(player, source);
+    return { source, name: r.name, f, same };
+  }
+  /** The robot's entry if it has one. Refuses if the player is gone, or has no place left for it. */
+  private place(player: string, source: string): Row | null {
     if (!this.db.query('SELECT 1 FROM players WHERE id = ?').get(player)) throw new Refused(401, 'You are not signed in.');
     const old = this.entry(player, source);
     if (!old || old.retired) {
       const { n } = this.db.query('SELECT count(*) AS n FROM robots WHERE player_id = ? AND retired = 0').get(player) as { n: number };
       if (n >= LIMITS.robots) throw new Refused(409, `You can have ${LIMITS.robots} robots on the leaderboard. Take one off in your account settings first.`);
     }
-    if (old && same) this.db.query('UPDATE robots SET name = ?, retired = 0 WHERE id = ?').run(r.name, old.id);
-    else this.store(old?.id ?? randomUUID(), player, r.name, f, START_ELO, source);
+    return old;
+  }
+  /** Puts a robot on the leaderboard, or brings its entry up to this build and training. */
+  private publish(player: string, { source, name, f, same }: Challenger): Row {
+    // Looked up again: much can have happened while the fight ran.
+    const old = this.place(player, source);
+    if (old && same) this.db.query('UPDATE robots SET name = ?, retired = 0 WHERE id = ?').run(name, old.id);
+    else this.store(old?.id ?? randomUUID(), player, name, f, START_ELO, source);
     return this.entry(player, source)!;
   }
   /** Takes a robot off the leaderboard. It keeps its rating, and comes back with its next ranked fight. */
@@ -107,17 +117,19 @@ export class Ranked {
     if (last && Date.now() - last < LIMITS.fightGapMs) throw new Refused(429, 'Give the ring a moment to be swept.');
     this.fighting.add(player);
     try {
-      const me = await this.enter(player, source, file);
-      const near = this.db.query('SELECT * FROM robots WHERE ready = 1 AND retired = 0 AND player_id IS NOT ? ORDER BY abs(elo - ?) LIMIT ?').all(player, me.elo, LIMITS.near) as Row[];
+      const me = await this.check(player, source, file), elo = this.entry(player, source)?.elo ?? START_ELO;
+      const near = this.db.query('SELECT * FROM robots WHERE ready = 1 AND retired = 0 AND player_id IS NOT ? ORDER BY abs(elo - ?) LIMIT ?').all(player, elo, LIMITS.near) as Row[];
       if (!near.length) throw new Refused(409, 'There is no opponent yet.');
       const foe = near[randomInt(near.length)], seed = randomInt(2 ** 31);
-      const o = await this.physics.fight([this.version(me.version_id)!, this.version(foe.version_id)!], seed);
+      const o = await this.physics.fight([me.f, this.version(foe.version_id)!], seed);
       return this.record(player, me, foe, seed, o);
     } finally { this.fighting.delete(player); }
   }
-  private record(player: string, me: Row, foe: Row, seed: number, o: Outcome) {
+  /** Stores the robot, the result and both ratings together, so a fight that failed leaves no trace. */
+  private record(player: string, challenger: Challenger, foe: Row, seed: number, o: Outcome) {
     const id = randomUUID();
     this.db.transaction(() => {
+      const me = this.publish(player, challenger);
       // Ratings may have moved while the fight ran.
       const now = [me, foe].map(r => this.db.query('SELECT elo, matches FROM robots WHERE id = ?').get(r.id) as { elo: number; matches: number } | null);
       if (!now[0] || !now[1]) throw new Refused(409, 'One of the robots was withdrawn during the fight.');

@@ -74,16 +74,17 @@ export async function arenaScreen([mineId, foeId]: string[]): Promise<Screen> {
     root.inert = true;
     try {
       if (mode === 'ranked') {
-        if (!await needPlayer() || closed) return;
+        const player = await needPlayer();
+        if (!player || closed) return;
         if (!root.querySelector('.bout')) lobby();
-        await ranked(me);
+        await ranked(me, player);
       } else if (foe) await friendly(me, foe);
     } catch (e) { if (!closed) toast(`The fight could not start. ${message(e)}`, true); }
     finally { busy = root.inert = false; if (!closed && !root.querySelector('.bout')) lobby(); }
   }
   /** The server decides and stores the fight first, then this shows it. Leaving can't dodge a loss. */
-  async function ranked(a: RobotRecord) {
-    const { match: rec, data } = await online.challenge(a);
+  async function ranked(a: RobotRecord, player: string) {
+    const { match: rec, data } = await online.challenge(a, player);
     if (closed) return;
     if (!data) throw new Error('It was fought, but cannot be shown.');
     show(new Match(mj, ...data.fighters, rec.seed, data.rules), rec, a, null, [data.fighters[0].design, data.fighters[1].design], rec.sides);

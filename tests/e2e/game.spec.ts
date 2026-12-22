@@ -257,6 +257,22 @@ test('a robot with parts that no longer exist can be exported or deleted, and ha
   await expect(card(page, 'Fossil')).toHaveCount(0);
 });
 
+test('a chain of parts that got too long can be shortened again', async ({ page }) => {
+  await create(page, 'Ladder', '');
+  for (let i = 1; i <= 9; i++) {
+    await page.locator(`[data-path="${Array(i).fill('front').join('.')}"]`).click();
+    await page.locator('[data-part="frame"]').click();
+  }
+  await page.getByRole('button', { name: 'Save robot' }).click();
+  await expect(page.getByText(/Saved Ladder/)).toBeVisible();
+  await toGarage(page);
+  await expect(card(page, 'Ladder')).toContainText('chained too deep');
+  await page.getByRole('link', { name: 'Build Ladder' }).click();
+  await page.locator(`[data-path="${Array(9).fill('front').join('.')}"]`).click();
+  await page.getByRole('button', { name: 'Remove frame' }).click();
+  await expect(page.locator('.verdict')).not.toContainText('chained too deep');
+});
+
 test('mirroring skips a twin that has no such slot', async ({ page }) => {
   await create(page, 'Lopsided', '');
   const mirror = page.getByRole('checkbox', { name: 'Mirror left and right' }), put = async (slot: string, part: string) => { await page.locator(`[data-path="${slot}"]`).click(); await page.locator(`[data-part="${part}"]`).click(); };

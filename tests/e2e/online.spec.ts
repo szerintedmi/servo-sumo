@@ -83,6 +83,35 @@ test('players meet in friendlies, and can leave without a trace', async ({ page,
   await other.context().close();
 });
 
+test('a page left open cannot touch the account another tab switched to', async ({ page, context }) => {
+  await own(page, 'Swapper');
+  await fightAs(page, 'First');
+  await page.goto('/#/account');
+  await expect(page.getByRole('textbox', { name: 'Player name' })).toHaveValue('First');
+  // Another tab becomes someone else. The first one gets no focus event here, so only the server can notice.
+  await page.evaluate(async () => {
+    const { player } = await (await fetch('/api/me')).json();
+    await fetch('/api/me', { method: 'DELETE', headers: { 'x-player': player.id } });
+    await fetch('/api/guest', { method: 'POST', body: JSON.stringify({ name: 'Second' }) });
+  });
+  problems.length = 0;
+  await page.getByRole('button', { name: 'Delete account' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('You are now playing as Second.')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Player name' })).toHaveValue('Second');
+  // The browser logs the refusal.
+  expect(problems.splice(0)).toEqual([expect.stringContaining('412')]);
+
+  // And on coming back to a tab it catches up by itself.
+  const tab = await context.newPage();
+  await tab.goto('/#/account');
+  await tab.getByRole('textbox', { name: 'Player name' }).fill('Renamed');
+  await tab.getByRole('button', { name: 'Save name' }).click();
+  await expect(tab.getByRole('button', { name: 'Account: Renamed' })).toBeVisible();
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('button', { name: 'Account: Renamed' })).toBeVisible();
+});
+
 /** The providers themselves are tested with the server. This is what the page makes of the answers. */
 test('signing in, choosing a name, and signing out', async ({ page }) => {
   let player: { id: string; name: string; linked: string[] } | null = null;

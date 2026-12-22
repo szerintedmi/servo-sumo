@@ -43,7 +43,7 @@ export class Players {
       const known = this.db.query('SELECT player_id FROM identities WHERE provider = ? AND subject = ?').get(provider, subject) as { player_id: string } | null;
       if (known) {
         if (guest && guest.id !== known.player_id) {
-          this.benchExtra(known.player_id, guest.id);
+          this.makeRoom(known.player_id, guest.id);
           this.db.query('UPDATE robots SET player_id = ? WHERE player_id = ?').run(known.player_id, guest.id);
           this.db.query('UPDATE fights SET player_id = ? WHERE player_id = ?').run(known.player_id, guest.id);
           this.db.query('DELETE FROM players WHERE id = ?').run(guest.id);
@@ -55,12 +55,15 @@ export class Players {
       return id;
     })();
   }
-  /** Takes guest robots off the leaderboard that the account has no room for, or already has from the same garage robot. The best ones stay. */
-  private benchExtra(account: string, guest: string) {
-    const active = (id: string) => this.db.query('SELECT id, source FROM robots WHERE player_id = ? AND retired = 0 ORDER BY elo DESC, created_at').all(id) as { id: string; source: string | null }[];
-    const has = active(account), known = new Set(has.map(r => r.source));
-    let room = LIMITS.robots - has.length;
-    for (const r of active(guest)) if (known.has(r.source) || room-- <= 0) this.db.query('UPDATE robots SET retired = 1 WHERE id = ?').run(r.id);
+  /**
+   * Makes a guest's robots fit into an account. For a garage robot that both have ranked, the account's entry goes on and
+   * the guest's is kept only for its fights. Of the rest, the best stay on the leaderboard as far as there is room.
+   */
+  private makeRoom(account: string, guest: string) {
+    this.db.query('UPDATE robots SET source = NULL, retired = 1 WHERE player_id = ? AND source IN (SELECT source FROM robots WHERE player_id = ?)').run(guest, account);
+    const { n } = this.db.query('SELECT count(*) AS n FROM robots WHERE player_id = ? AND retired = 0').get(account) as { n: number };
+    this.db.query(`UPDATE robots SET retired = 1 WHERE player_id = ?1 AND retired = 0
+      AND id NOT IN (SELECT id FROM robots WHERE player_id = ?1 AND retired = 0 ORDER BY elo DESC, created_at LIMIT ?2)`).run(guest, Math.max(0, LIMITS.robots - n));
   }
   /** Removes the person and their robots. Results of past fights stay, without their id. */
   forget(id: string) {

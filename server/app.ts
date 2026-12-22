@@ -52,11 +52,13 @@ export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get 
     if (write && req.headers.get('origin') !== origin) throw new Refused(403, 'This request came from another site.');
     const sid = cookies(req).get(SID) ?? undefined, me = players.who(sid), route = `${req.method} ${path[0] ?? ''}`, [, id, act] = path;
     const need = () => { if (!me) throw new Refused(401, 'You are not signed in.'); return me.id; };
+    // Tabs share the cookie, so a page can show one player while another is signed in. It says whom it means.
+    const meant = req.headers.get('x-player'), same = () => { const p = need(); if (meant !== p) throw new Refused(412, 'You are signed in as someone else now, perhaps from another tab. Nothing was changed.'); return p; };
     const profile = (p: typeof me) => ({ player: p && { ...p, linked: players.linked(p.id) }, providers: Object.keys(keys), game: ranked.game });
     if (path.length === 1) switch (route) {
       case 'GET me': return json(profile(me));
-      case 'PATCH me': { const n = name((await body(req)).name); players.rename(need(), n); return json(profile({ ...me!, name: n })); }
-      case 'DELETE me': players.forget(need()); return json({}, 200, { 'set-cookie': cookie(SID, '', 0) });
+      case 'PATCH me': { const p = same(), n = name((await body(req)).name); players.rename(p, n); return json(profile({ ...me!, name: n })); }
+      case 'DELETE me': players.forget(same()); return json({}, 200, { 'set-cookie': cookie(SID, '', 0) });
       case 'POST guest': {
         if (me) return json(profile(me));
         const n = name((await body(req)).name);
@@ -76,7 +78,7 @@ export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get 
     }
     // Here `id` is the robot's id in the player's garage, and the robot comes along as it is there now.
     if (path.length === 3 && route === 'POST robots' && act === 'fight') {
-      const p = need();
+      const p = same();
       if (!me!.name) throw new Refused(409, 'Choose a player name first.');
       if (!id || id.length > 64) throw new Refused(400, 'The request is not readable.');
       return json(await ranked.fight(p, id, JSON.stringify((await body(req)).robot)), 201);

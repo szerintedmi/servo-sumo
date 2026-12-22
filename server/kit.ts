@@ -9,7 +9,7 @@ import { RULES } from '../src/core/rules.ts';
 import { exportRobot } from '../src/store/transfer.ts';
 import type { RobotRecord } from '../src/store/types.ts';
 import { TOOLS } from './agent.ts';
-import { LIMITS } from './limits.ts';
+import { LIMITS, RATING } from './limits.ts';
 
 const at = (path: string) => new URL(`../${path}`, import.meta.url), read = (path: string) => readFileSync(at(path), 'utf8');
 
@@ -55,7 +55,7 @@ export class AgentKit {
         tools: TOOLS.map(t => `- \`${t.name}\`: ${t.about}`).join('\n'),
         examples: readdirSync(at('kit/examples')).filter(f => f.endsWith('.py')).map(f => `curl -O ${this.origin}/kit/${f}`).join('\n'),
       };
-      for (const [k, v] of Object.entries({ ...RULES, ...LIMITS, ...NET_LIMITS })) fill[k] ??= String(v);
+      for (const [k, v] of Object.entries({ ...RULES, ...LIMITS, versionsPerDay: RATING.versionsPerDay, ...NET_LIMITS })) fill[k] ??= String(v);
       return read('kit/agents.md').replace(/\{\{(\w+)\}\}/g, (_, k: string) => { if (!(k in fill)) throw new Error(`the guide asks for an unknown value: ${k}`); return fill[k]; });
     })());
   }

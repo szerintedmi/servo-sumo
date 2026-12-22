@@ -2,7 +2,7 @@ import { store } from '../../store/index.ts';
 import { nameField, PROVIDER, readName, refreshAccount, returnTo, saveName, signIn, whoami } from '../account.ts';
 import { ask, fill, h, message, toast } from '../dom.ts';
 import { online, type OnlineRobot } from '../online.ts';
-import { elo, record } from '../robot-info.ts';
+import { rating, record } from '../robot-info.ts';
 import { go, type Screen } from '../screen.ts';
 import { picture } from '../widgets.ts';
 
@@ -31,7 +31,7 @@ export async function accountScreen([step]: string[]): Promise<Screen> {
   async function drawRobots() {
     // Only the garage can bring a robot back, so those off the leaderboard are listed where they are.
     const list = (await online.mine()).filter(r => r.active || mine.has(r.source!));
-    fill(robots, list.length ? h('ul', { class: 'my-robots' }, list.map(r => h('li', {}, h('div', { class: 'who' }, picture(r), h('span', {}, r.name, h('small', {}, `Elo ${elo(r.elo)}. ${record(r)}.`))),
+    fill(robots, list.length ? h('ul', { class: 'my-robots' }, list.map(r => h('li', {}, h('div', { class: 'who' }, picture(r), h('span', {}, r.name, h('small', {}, `Elo ${rating(r)}. ${record(r)}.`))),
       r.active ? h('button', { type: 'button', class: 'btn small', 'aria-label': `Take ${r.name} off the leaderboard`, onclick: () => void retire(r) }, 'Take off') : h('span', { class: 'quiet' }, 'Off the leaderboard until its next ranked fight')))) : h('p', { class: 'quiet' }, 'None yet. A robot joins the leaderboard with its first ranked fight.'));
   }
   async function retire(r: OnlineRobot) {

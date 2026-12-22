@@ -172,7 +172,7 @@ export class Agent {
   }
 
   private view(r: ReturnType<Ranked['mine']>[number]) {
-    return { id: r.id, name: r.name, player: r.owner === 'house' ? 'house' : r.player, mine: r.owner === 'me', elo: Math.round(r.elo), won: r.wins, lost: r.losses, drawn: r.draws, ...(!r.active && { note: 'Off the ranking until its next ranked fight.' }) };
+    return { id: r.id, name: r.name, player: r.owner === 'house' ? 'house' : r.player, mine: r.owner === 'me', elo: Math.round(r.elo), margin: Math.round(r.margin), settled: r.settled, won: r.wins, lost: r.losses, drawn: r.draws, ...(!r.active && { note: 'Off the ranking until its next ranked fight.' }) };
   }
   async fight(ref: string, times = 1) {
     const r = this.s.garage.get(this.me.id, ref), from = Date.now(), out: object[] = [];
@@ -192,7 +192,7 @@ export class Agent {
     const foe = m.sides[1 - side];
     return { fight: m.id, against: foe.name, opponent_id: foe.id, result: m.winner === null ? 'draw' : m.winner === side ? 'win' : 'loss', how: m.reason, seconds: +m.time.toFixed(1), watch: `${this.s.origin}/#/replay/${m.id}` };
   }
-  ranking(top = 25) { return this.s.ranked.board(this.me.id).slice(0, top).map((r, i) => ({ rank: i + 1, ...this.view(r) })); }
+  ranking(top = 25) { return this.s.ranked.board(this.me.id).slice(0, top).map(r => ({ rank: r.rank, ...this.view(r) })); }
   fights(ref?: string) {
     if (!ref) return this.s.ranked.recent().map(m => ({ fight: m.id, between: m.sides.map(s => s.name), winner: m.winner === null ? null : m.sides[m.winner].name, how: m.reason, watch: `${this.s.origin}/#/replay/${m.id}` }));
     // A garage robot's own id can look like one from the ranking.
@@ -232,8 +232,8 @@ export const TOOLS: Command<Agent>[] = [
   { name: 'training', kind: 'reads', about: 'How the running or last training is going. The score is per drill: when sparring, 4 to 6 is winning everything and -6 to -4 is losing everything.', args: { wait: { type: 'integer', description: 'Seconds to wait for it to finish before answering. Default 0.', minimum: 0, maximum: 45 } }, run: (on, a) => on.training(a.wait) },
   { name: 'stop', about: 'Stops the training. What was saved so far is kept.', args: {}, run: on => on.stop() },
   { name: 'practice', kind: 'reads', needs: ['name'], about: `Practice fights, changing nothing. Shows wins and losses per opponent, how they ended, and which parts broke off. At most ${LIMITS.practicePerDay} fights a day.`, args: { name: NAME, against: AGAINST, fights: { type: 'integer', description: 'Fights against each opponent. Default 4.', minimum: 1, maximum: 20 } }, run: (on, a) => on.practice(a.name, a.against, a.fights) },
-  { name: 'fight', needs: ['name'], about: 'Ranked fights. The first one enters the robot in the ranking, later ones bring its entry up to date. Its name, design and brain become public, so ask your user first. The server picks an opponent near its rating. "opponent_id" can be used to practise or spar against that opponent.', args: { name: NAME, times: { type: 'integer', description: 'How many, one after another. Default 1.', minimum: 1, maximum: 10 } }, run: (on, a) => on.fight(a.name, a.times) },
-  { name: 'ranking', kind: 'reads', about: 'The ranking, with the id of every robot.', args: local('ranking').args, run: async (on, a) => on.ranking(a.top) },
-  { name: 'fights', kind: 'reads', about: 'Recent ranked fights: everyone\'s, or those of one robot.', args: { name: { type: 'string', description: 'A robot in your garage, a house robot, or the id of any robot in the ranking.' } }, run: async (on, a) => on.fights(a.name) },
+  { name: 'fight', needs: ['name'], about: 'Ranked fights. The first one enters the robot in the ranking, later ones bring its entry up to date. One per version is enough: the server then runs about 100 more by itself until the rating is reliable, so look at ranking some minutes later. Its name, design and brain become public, so ask your user first. The server picks an opponent near its rating. "opponent_id" can be used to practise or spar against that opponent.', args: { name: NAME, times: { type: 'integer', description: 'How many, one after another. Default 1.', minimum: 1, maximum: 10 } }, run: (on, a) => on.fight(a.name, a.times) },
+  { name: 'ranking', kind: 'reads', about: `${local('ranking').about} Has the id of every robot.`, args: local('ranking').args, run: async (on, a) => on.ranking(a.top) },
+  { name: 'fights', kind: 'reads', about: 'Recent ranked fights: everyone\'s, or all of one robot, with those the server ran by itself.', args: { name: { type: 'string', description: 'A robot in your garage, a house robot, or the id of any robot in the ranking.' } }, run: async (on, a) => on.fights(a.name) },
   { name: 'retire', kind: 'removes', needs: ['id'], about: local('retire').about, args: local('retire').args, run: async (on, a) => on.retire(a.id) },
 ];

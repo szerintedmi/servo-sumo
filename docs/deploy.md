@@ -52,6 +52,8 @@ A push to `main` runs the checks and builds the image at the same time, and depl
 
 On the VPS: `sudo sumo-deploy status | rollback | backup`, and logs with `sudo docker compose --project-directory /opt/servo-sumo logs -f`. Changes to `deploy/vps` need the copy and `bootstrap.sh` from step 4 again.
 
+The server runs fights in the background until all ratings are reliable. To stop that, for example if CallSitter needs the processor, set `BACKGROUND_FIGHTS=off` in `sumo.env` and recreate the container.
+
 Backups in `/var/lib/servo-sumo/backups`: nightly (7 kept) and before each deploy (10 kept). OVH's daily backup of the whole disk includes them. To restore, stop the container, replace `servo-sumo.db` with a copy, delete `servo-sumo.db-wal` and `-shm`, make the file belong to user 1000, and start it.
 
 ## Try the image locally

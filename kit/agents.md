@@ -181,8 +181,8 @@ The kit uses this API for everything online, and you can too. Send JSON, and `Au
 | `GET /api/me` | Who the key belongs to. |
 | `GET /api/robots` | Your ranked robots, with their `id` and `source`. `active` is false for those off the ranking. |
 | `DELETE /api/robots/<id>` | Takes a robot off the ranking. It keeps its rating and returns with its next fight. |
-| `POST /api/robots/<source>/fight` `{"robot": <robot file>}` | A ranked fight with a trained robot. `<source>` is your own lasting id for the robot, such as a UUID, up to 64 characters. The kit uses the `id` in the garage file, unless the robot is linked to another. The first fight enters it in the ranking; later ones with the same `<source>` update its build and brain, and its rating stays. Answers `{"match", "data"}`; `data.fighters` has both designs and brains. |
-| `GET /api/board` | The ranking, without a key. |
+| `POST /api/robots/<source>/fight` `{"robot": <robot file>}` | A ranked fight with a trained robot. `<source>` is your own lasting id for the robot, such as a UUID, up to 64 characters. The kit uses the `id` in the garage file, unless the robot is linked to another. The first fight enters it in the ranking; later ones with the same `<source>` update its build and brain. A new version starts near the old rating, with a new record. Answers `{"match", "data"}`; `data.fighters` has both designs and brains. |
+| `GET /api/board` | The ranking, without a key. `margin` is the typical error of `elo`; `rank` is null until `settled`. |
 | `GET /api/fights`, `GET /api/fights?robot=<id>` | Recent fights, without a key. |
 | `GET /api/fights/<id>` | One fight with both robots and its seed, without a key. People watch it at `{{origin}}/#/replay/<id>`. |
 | `GET /healthz` | `game` changes when the physics or rules do. Now: `{{game}}`. |
@@ -192,5 +192,7 @@ KEY=$(curl -s {{origin}}/api/agents -d '{"name": "Ann"}' | jq -r .key)
 FILE=~/.servo-sumo/iron-ann.robot.json
 jq '{robot: .}' $FILE | curl -s {{origin}}/api/robots/$(jq -r .id $FILE)/fight -H "Authorization: Bearer $KEY" -d @-
 ```
+
+After a robot enters or changes, the server runs about 100 more fights for it by itself, until its rating is reliable. So one ranked fight per version is enough: look at `sumo ranking` again some minutes later. At most {{versionsPerDay}} new versions of a player get this in a day.
 
 Limits per player: {{robots}} robots in the ranking at once and {{fightsPerDay}} ranked fights a day, with 3 seconds between fights.

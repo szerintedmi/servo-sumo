@@ -2,7 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOUSE } from '../src/core/house.ts';
 import { cleanName } from '../src/store/transfer.ts';
-import type { OnlineFight, OnlineRobot } from '../src/ui/online.ts';
+import type { OnlineFight, OnlineRobot, RankedRobot } from '../src/ui/online.ts';
 import { Problem } from './commands.ts';
 import { type Lab, type Own, slug } from './lab.ts';
 import { type Login, login, openPage } from './login.ts';
@@ -130,7 +130,7 @@ export class Online {
     return { player: r.player.name, note: `The key is in ${this.file}. Without it these robots can't be managed.` };
   }
 
-  private view = (r: OnlineRobot) => ({ id: r.id, name: r.name, player: r.owner === 'house' ? 'house' : r.player, mine: r.owner === 'me', ...(r.source && { source: r.source }), elo: Math.round(r.elo), won: r.wins, lost: r.losses, drawn: r.draws, ...(!r.active && { note: 'Off the ranking until its next ranked fight.' }) });
+  private view = (r: OnlineRobot) => ({ id: r.id, name: r.name, player: r.owner === 'house' ? 'house' : r.player, mine: r.owner === 'me', ...(r.source && { source: r.source }), elo: Math.round(r.elo), margin: Math.round(r.margin), settled: r.settled, won: r.wins, lost: r.losses, drawn: r.draws, ...(!r.active && { note: 'Off the ranking until its next ranked fight.' }) });
   /** The player's ranked robots, and the links of this account. */
   async mine() {
     const key = this.key;
@@ -138,7 +138,7 @@ export class Online {
     const [entries, links] = await Promise.all([this.entries(key), this.linked(key)]);
     return { robots: entries.map(this.view), links };
   }
-  async ranking(top = 25) { return (await this.call<OnlineRobot[]>('GET', 'board')).slice(0, top).map((r, i) => ({ rank: i + 1, ...this.view(r) })); }
+  async ranking(top = 25) { return (await this.call<RankedRobot[]>('GET', 'board')).slice(0, top).map(r => ({ rank: r.rank, ...this.view(r) })); }
 
   private links(): Links { return existsSync(this.linkFile) ? JSON.parse(readFileSync(this.linkFile, 'utf8')) : {}; }
   private async player(key: string) { return (await this.call<{ player: { id: string } }>('GET', 'me', undefined, key)).player.id; }

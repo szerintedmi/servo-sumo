@@ -51,6 +51,26 @@ CREATE UNIQUE INDEX robots_source ON robots(player_id, source);
 -- 1: the key of a player's agent, sent as a bearer token. 0: a browser's cookie.
 ALTER TABLE sessions ADD COLUMN agent INTEGER NOT NULL DEFAULT 0;
 `, `
+-- Ratings are now fitted to all fights of a robot's current version. margin: the typical error of elo. prior, spread: what
+-- was believed before that version fought, and how far off it may be. settled: needs no more fights for now.
+ALTER TABLE robots ADD COLUMN margin REAL NOT NULL DEFAULT 300;
+ALTER TABLE robots ADD COLUMN prior REAL NOT NULL DEFAULT 1000;
+ALTER TABLE robots ADD COLUMN spread REAL NOT NULL DEFAULT 300;
+ALTER TABLE robots ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
+-- 1: the server ran it only for the ratings, so it is left out of everyone's recent fights.
+ALTER TABLE fights ADD COLUMN quiet INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX fights_shown ON fights(at) WHERE quiet = 0;
+CREATE INDEX fights_a_version ON fights(a_version, at);
+CREATE INDEX fights_b_version ON fights(b_version, at);
+CREATE INDEX versions_robot_at ON versions(robot_id, created_at);
+DROP INDEX versions_robot;
+-- The record is the current version's too.
+UPDATE robots SET
+  wins = (SELECT count(*) FROM fights WHERE reason != 'glitch' AND (a_version = version_id AND winner = 0 OR b_version = version_id AND winner = 1)),
+  losses = (SELECT count(*) FROM fights WHERE reason != 'glitch' AND (a_version = version_id AND winner = 1 OR b_version = version_id AND winner = 0)),
+  draws = (SELECT count(*) FROM fights WHERE reason != 'glitch' AND winner IS NULL AND (a_version = version_id OR b_version = version_id));
+UPDATE robots SET matches = wins + losses + draws;
+`, `
 -- Apps that may act for a player at /mcp. Tokens are kept as hashes. previous: the refresh token before this one.
 CREATE TABLE apps (
   id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE, client TEXT NOT NULL, name TEXT NOT NULL, host TEXT NOT NULL,

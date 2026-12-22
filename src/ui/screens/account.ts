@@ -27,7 +27,7 @@ export async function accountScreen([step]: string[]): Promise<Screen> {
   if (step === 'new' || !p.name) return { title: 'Welcome', el: h('div', { class: 'page account' }, h('h1', {}, 'Welcome to Servo Sumo'), h('p', {}, 'What should other players call you? The name appears on the leaderboard next to your robots, and you can change it later.'),
     nameForm(p, 'Create account', () => { toast('Your account is ready.'); go(returnTo()); })) };
 
-  const guest = !p.linked.length, robots = h('div', {}), mine = new Set((await store.robots()).filter(r => r.owner === 'me').map(r => r.id));
+  const guest = !p.linked.length, robots = h('div', {}), apps = h('div', {}), mine = new Set((await store.robots()).filter(r => r.owner === 'me').map(r => r.id));
   async function drawRobots() {
     // Only the garage can bring a robot back, so those off the leaderboard are listed where they are.
     const list = (await online.mine()).filter(r => r.active || mine.has(r.source!));
@@ -37,14 +37,22 @@ export async function accountScreen([step]: string[]): Promise<Screen> {
   async function retire(r: OnlineRobot) {
     try { await online.retire(r.id); await drawRobots(); toast(`${r.name} is off the leaderboard. It keeps its Elo and returns with its next ranked fight.`); } catch (e) { toast(message(e), true); }
   }
+  async function drawApps() {
+    const list = await online.apps();
+    fill(apps, list.length ? h('ul', { class: 'my-robots' }, list.map(a => h('li', {}, h('div', { class: 'who' }, h('span', {}, a.name, h('small', {}, `${['localhost', '127.0.0.1', '[::1]'].includes(a.host) ? 'On a computer' : a.host}, since ${new Date(a.since).toLocaleDateString()}.`))),
+      h('button', { type: 'button', class: 'btn small', 'aria-label': `Disconnect ${a.name}`, onclick: () => void disconnect(a) }, 'Disconnect')))) : h('p', { class: 'quiet' }, 'None. "Connect an agent" on the leaderboard page shows how.'));
+  }
+  async function disconnect(a: { id: string; name: string }) {
+    try { await online.disconnect(a.id, p!.id); await drawApps(); toast(`${a.name} is disconnected.`); } catch (e) { toast(message(e), true); }
+  }
   async function forget() {
-    if (await ask('Delete your account?', h('p', {}, 'Your player name, sign-in and robots on the leaderboard are deleted from the server. Results of past fights stay. Your garage is not touched.'), [{ value: '', label: 'Keep it' }, { value: 'ok', label: 'Delete', kind: 'danger' }]) !== 'ok') return;
+    if (await ask('Delete your account?', [h('p', {}, 'This deletes your player name, your sign-in and your robots on the leaderboard for good. Agents are disconnected, and the robots they built and trained for you on the server are deleted too.'), h('p', {}, 'Results of past fights stay, and so do the robots in this browser\'s garage.')], [{ value: '', label: 'Keep it' }, { value: 'ok', label: 'Delete', kind: 'danger' }]) !== 'ok') return;
     try { await online.forget(p!.id); } catch (e) { toast(message(e), true); return; }
     await refreshAccount();
     toast('Your account is deleted.');
     go('#/garage');
   }
-  await drawRobots();
+  await Promise.all([drawRobots(), drawApps()]);
   return {
     title: 'Account settings',
     el: h('div', { class: 'page account' }, h('h1', {}, 'Account settings'),
@@ -52,6 +60,7 @@ export async function accountScreen([step]: string[]): Promise<Screen> {
       h('section', {}, h('h2', {}, 'Sign-in'), h('p', {}, guest ? 'You are playing as a guest. If this browser forgets you, your place on the leaderboard is lost.' : `You sign in with ${p.linked.map(x => PROVIDER[x]).join(' or ')}.`),
         guest && me.providers.length ? h('button', { type: 'button', class: 'btn', onclick: () => void signIn() }, 'Sign in to keep your robots') : null),
       h('section', {}, h('h2', {}, 'Robots on the leaderboard'), robots),
-      h('section', {}, h('h2', {}, 'Delete account'), h('p', {}, 'Removes you and your robots from the leaderboard for good.'), h('button', { type: 'button', class: 'btn danger', onclick: () => void forget() }, 'Delete account'))),
+      h('section', {}, h('h2', {}, 'Connected agents'), apps),
+      h('section', {}, h('h2', {}, 'Delete account'), h('p', {}, 'Removes you, your robots on the leaderboard and the robots your agents keep on the server for good. The garage in this browser stays.'), h('button', { type: 'button', class: 'btn danger', onclick: () => void forget() }, 'Delete account'))),
   };
 }

@@ -246,7 +246,7 @@ export class Ranked {
     FROM robots r JOIN versions v ON v.id = r.version_id LEFT JOIN players p ON p.id = r.player_id`;
   private view(r: Record<string, unknown>, viewer: string | null) {
     const { player_id, version_id: _, player, design, ready, retired, settled, source, ...rest } = r, mine = player_id !== null && player_id === viewer;
-    return { ...rest, settled: !!settled, active: !!ready && !retired, owner: player_id === null ? 'house' : mine ? 'me' : 'other', player, source: mine ? source : null, design: JSON.parse(design as string) };
+    return { ...rest as { id: string; name: string; elo: number; margin: number; wins: number; losses: number; draws: number; matches: number }, settled: !!settled, active: !!ready && !retired, owner: player_id === null ? 'house' : mine ? 'me' : 'other', player: player as string | null, source: mine ? source as string | null : null, design: JSON.parse(design as string) };
   }
   /** All of a player's robots, those off the leaderboard last. */
   mine(player: string) { return (this.db.query(`${Ranked.ROBOT} WHERE r.player_id = ? ORDER BY r.retired, r.created_at`).all(player) as Record<string, unknown>[]).map(r => this.view(r, player)); }

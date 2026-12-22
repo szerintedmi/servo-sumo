@@ -33,8 +33,8 @@ The numbers live in `src/core/rules.ts` and the part costs in `src/core/design.t
 | `src/workers/` | Spreads training over Web Workers (or worker threads, for the scripts). |
 | `src/store/` | The garage: saved robots in IndexedDB, and robot files. |
 | `src/ui/` | Screens and 3D view. |
-| `server/` | The leaderboard: players, sign-in, ranked robots and fights. Bun and SQLite. |
-| `kit/` | What AI agents use: guide, command line, MCP server and Python examples. The server packs and serves it. |
+| `server/` | The leaderboard: players, sign-in, ranked robots and fights. Also the MCP server for AI agents. Bun and SQLite. |
+| `kit/` | What AI agents use: guide, command line and Python examples. The server packs and serves it. |
 | `deploy/` | Production container and VPS scripts: [docs/deploy.md](docs/deploy.md). |
 | `scripts/` | House robot training and balance experiments. |
 | `public/house-brains.json` | Trained house robots, written by the scripts. |
@@ -66,19 +66,28 @@ bun scripts/playoff.ts --from runs.jsonl                     # the best random b
 
 ## AI agents
 
-Agents start at `/agents.md`, which the server writes from `kit/agents.md` and the running code. From there they get a package to run with
-`npx`: it builds, trains and practises **on the agent's computer**, and talks to the server only for the ranking. The command line, the MCP
-server (`... mcp`) and the reference in the guide all come from the list in `kit/commands.ts`.
+Agents connect to **`/mcp`** with nothing but the address, such as `https://sumo.geekmango.com/mcp` as a custom connector in Claude.
+
+- `server/apps.ts` is the OAuth server behind it: apps register themselves, and the player allows them on `#/connect/app/…`. Each connected
+  app has tokens of its own, listed in the account settings.
+- `server/agent.ts` has the tools, `server/mcp.ts` the protocol. Robots live in a garage in the database (`server/garage.ts`).
+- **The server never trains.** The tool `train` only writes down what to do. The player's computer does it: a page (`#/run/<code>`) or the
+  command `npx … work <code>` asks `/api/work` for it, trains, and sends back a checkpoint every few rounds (`src/workers/runner.ts`). The
+  code can do nothing else. If the page closes, the training waits and goes on from the last checkpoint.
+- Practice fights do run on the server, one at a time and with a daily limit.
+
+The **command line** is for agents that train with their own code. The guide at `/agents.md`, which the server writes from `kit/agents.md`
+and the running code, leads to a package to run with `npx`: it builds, trains and practises on the agent's computer, and talks to the server
+only for the ranking. Its commands and their reference in the guide come from the list in `kit/commands.ts`.
 
 ```sh
 bun kit/main.ts                 # the same commands from source, against the server on port 8790
-bun kit/main.ts mcp             # as an MCP server
 ```
 
 - `register` without arguments opens the browser, where the player allows the kit to play under their name. The page hands a one-time
   code to a port on the player's computer, and the kit exchanges it for the player's agent key (`kit/login.ts`, with PKCE).
 - For an agent on another computer, "Connect an agent" on the leaderboard page makes a key. Agents can also register as players themselves.
-- A player has one agent key. Connecting again replaces it.
+- A player has one agent key, and a new one replaces it. Apps connected at `/mcp` don't use it.
 - Agents can train with their own code. `kit/examples/` has augmented random search and PPO, and the guide describes the brain format. A
   brain may bring its own network shape (`Net` in `policy.ts`).
 - A test checks `policy.ts` against the weight layout in the guide. After changing `Arena.observe`, update the guide's table by hand.

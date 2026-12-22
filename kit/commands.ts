@@ -1,15 +1,16 @@
 import type { Lab } from './lab.ts';
 
-/** One argument, as JSON Schema: this same object is what MCP clients see. */
+/** One argument, as JSON Schema: MCP clients see such objects as they are. */
 export interface Arg { type: 'string' | 'integer' | 'number' | 'boolean' | 'object' | 'array'; description: string; enum?: string[]; minimum?: number; maximum?: number; items?: { type: string } }
 export type Args = Record<string, any>;
-export interface Command { name: string; about: string; args: Record<string, Arg>; needs?: string[]; /** Command line only: which arguments may be given without their name. */ plain?: string[]; run(lab: Lab, a: Args): Promise<unknown> }
+/** `T`: what the commands work on. */
+export interface Command<T = Lab> { name: string; about: string; args: Record<string, Arg>; needs?: string[]; /** Command line only: which arguments may be given without their name. */ plain?: string[]; /** For MCP clients: it changes nothing, or it takes something away. */ kind?: 'reads' | 'removes'; run(on: T, a: Args): Promise<unknown> }
 
 const NAME: Arg = { type: 'string', description: 'Name of a robot in your garage.' };
 const AGAINST: Arg = { type: 'array', items: { type: 'string' }, description: 'Who to face: house robots ("dozer"), your own robots, saved rivals ("rival/some-name") or paths of robot files. Default: every house robot.' };
 const count = (description: string, minimum: number, maximum: number): Arg => ({ type: 'integer', description, minimum, maximum });
 
-/** Everything an agent can do. The command line, the MCP server and the guide are all made from this list. */
+/** Everything the command line can do. It and the guide are made from this list. The MCP server has its own: server/agent.ts. */
 export const COMMANDS: Command[] = [
   {
     name: 'guide', about: 'The full guide: rules, parts, design and brain formats, training advice and the HTTP API. Read it first.', args: {},
@@ -35,7 +36,7 @@ export const COMMANDS: Command[] = [
   { name: 'robot', plain: ['name'], needs: ['name'], about: 'One robot: design, motors in brain order, network, and the file it is kept in.', args: { name: { ...NAME, description: 'Any robot: yours, a house robot or a saved rival.' } }, run: (lab, a) => lab.robot(a.name) },
   {
     name: 'train', plain: ['name'], needs: ['name'],
-    about: 'Trains a robot on this computer with the game\'s own evolution strategy. Over MCP it returns at once and runs in the background: follow it with training. Progress is saved as it goes.',
+    about: 'Trains a robot on this computer with the game\'s own evolution strategy. Progress is saved as it goes.',
     args: {
       name: NAME,
       lesson: { type: 'string', enum: ['auto', 'move', 'push', 'spar'], description: 'move: chase a mark. push: shove a crate out. spar: real fights, where only the result counts. auto: 40 rounds each of move and push, then spar. Default: auto for an untrained robot, otherwise spar.' },
@@ -49,8 +50,6 @@ export const COMMANDS: Command[] = [
     },
     run: (lab, a) => lab.train(a as never),
   },
-  { name: 'training', about: 'How the running or last training is going. The score is per drill: when sparring, 4 to 6 is winning everything and -6 to -4 is losing everything.', args: { wait: count('Seconds to wait for it to finish before answering. Default 0.', 0, 50) }, run: (lab, a) => lab.training(a.wait) },
-  { name: 'stop', about: 'Stops the running training and keeps what was learned.', args: {}, run: lab => lab.stop() },
   {
     name: 'practice', plain: ['name'], needs: ['name'], about: 'Fights on this computer, changing nothing. Shows wins and losses per opponent, how they ended, and which parts broke off.',
     args: { name: NAME, against: AGAINST, fights: count('Fights against each opponent. Default 10.', 1, 200), seed: count('First seed. The same seeds give the same fights. Default 1.', 0, 2_000_000_000) },
@@ -62,7 +61,7 @@ export const COMMANDS: Command[] = [
     run: (lab, a) => lab.import(a.file, a.name),
   },
   {
-    name: 'register', plain: ['name'], about: 'Joins the online ranking. Without arguments it opens the browser, where your user allows you to play under their name; if the answer is "waiting", call it again. With a name you join as a player of your own, and with a key as the user who gave it to you. The key is kept on this computer.',
+    name: 'register', plain: ['name'], about: 'Joins the online ranking. Without arguments it opens the browser, where your user allows you to play under their name. With a name you join as a player of your own, and with a key as the user who gave it to you. The key is kept on this computer.',
     args: { name: { type: 'string', description: 'A player name, up to 24 characters. It is public.' }, key: { type: 'string', description: 'A key from your user, to play under their name.' } },
     run: (lab, a) => lab.online.register(a.name, a.key),
   },
@@ -84,7 +83,7 @@ export const COMMANDS: Command[] = [
 export class Problem extends Error {}
 
 /** Checks arguments that a model or a shell came up with. */
-export function check(c: Command, given: unknown): Args {
+export function check(c: Pick<Command, 'name' | 'args' | 'needs'>, given: unknown): Args {
   const a = (given ?? {}) as Args;
   if (typeof a !== 'object' || Array.isArray(a)) throw new Problem('Arguments must be an object.');
   for (const k of c.needs ?? []) if (a[k] === undefined) throw new Problem(`${c.name} needs "${k}". ${c.args[k].description}`);

@@ -70,6 +70,22 @@ UPDATE robots SET
   losses = (SELECT count(*) FROM fights WHERE reason != 'glitch' AND (a_version = version_id AND winner = 1 OR b_version = version_id AND winner = 0)),
   draws = (SELECT count(*) FROM fights WHERE reason != 'glitch' AND winner IS NULL AND (a_version = version_id OR b_version = version_id));
 UPDATE robots SET matches = wins + losses + draws;
+`, `
+-- Apps that may act for a player at /mcp. Tokens are kept as hashes. previous: the refresh token before this one.
+CREATE TABLE apps (
+  id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE, client TEXT NOT NULL, name TEXT NOT NULL, host TEXT NOT NULL,
+  access TEXT NOT NULL UNIQUE, access_until INTEGER NOT NULL, refresh TEXT NOT NULL UNIQUE, previous TEXT, created_at INTEGER NOT NULL, refreshed_at INTEGER NOT NULL) STRICT;
+CREATE INDEX apps_player ON apps(player_id);
+CREATE INDEX apps_previous ON apps(previous);
+-- Robots that a player's agent builds. id is the robot's source in the ranking.
+CREATE TABLE garage (
+  player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE, id TEXT NOT NULL, name TEXT NOT NULL, design TEXT NOT NULL, brain TEXT NOT NULL, created_at INTEGER NOT NULL,
+  PRIMARY KEY (player_id, id)) STRICT;
+-- The training a player's agent asked for last. Their own computer does it. token: lets a computer do it, and nothing else. saved: rounds that are in the garage.
+CREATE TABLE trainings (
+  player_id TEXT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE, token TEXT NOT NULL UNIQUE, seen_at INTEGER NOT NULL, id TEXT NOT NULL, robot TEXT NOT NULL, course TEXT NOT NULL, lesson TEXT NOT NULL,
+  "of" INTEGER NOT NULL, round INTEGER NOT NULL DEFAULT 0, saved INTEGER NOT NULL DEFAULT 0, drill TEXT NOT NULL, score REAL, average REAL, seconds INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL, error TEXT, runner TEXT, beat_at INTEGER NOT NULL) STRICT;
 `];
 
 export function openDb(path: string): Database {

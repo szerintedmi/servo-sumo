@@ -8,8 +8,8 @@ import { type Lab, type Own, slug } from './lab.ts';
 import { type Login, login, openPage } from './login.ts';
 
 /** Filled in when the server packs the kit. From source, it plays on a local server. */
-const BUILD: { server: string; game: string | null } = process.env.SERVO_SUMO_BUILD ? JSON.parse(process.env.SERVO_SUMO_BUILD) : { server: 'http://localhost:8790', game: null };
-const SERVER = (process.env.SERVO_SUMO_URL || BUILD.server).replace(/\/$/, '');
+export const BUILD: { server: string; game: string | null } = process.env.SERVO_SUMO_BUILD ? JSON.parse(process.env.SERVO_SUMO_BUILD) : { server: 'http://localhost:8790', game: null };
+export const SERVER = (process.env.SERVO_SUMO_URL || BUILD.server).replace(/\/$/, '');
 const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
 /** By server and player: which garage robots, by their id, go on with a ranked robot that has another source. */
 type Links = Record<string, Record<string, Record<string, string>>>;
@@ -54,7 +54,7 @@ export class Online {
 
   /** Replaced by tests. */
   openPage = openPage;
-  /** MCP clients give up on a tool after a minute. */
+  /** How long to wait for the player before saying so, in ms. */
   patience = 45_000;
   /** The browser login under way. It exists from the first moment, so whatever is registered next can call it off. */
   private pending?: Attempt;

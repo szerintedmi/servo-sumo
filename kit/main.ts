@@ -1,7 +1,7 @@
 /**
- * The agent kit: Servo Sumo on the command line and over MCP. The server packs it into one file (server/kit.ts).
+ * The agent kit: Servo Sumo on the command line. The server packs it into one file (server/kit.ts).
  *   bun kit/main.ts                    lists the commands
- *   bun kit/main.ts mcp                an MCP server on stdin and stdout
+ *   bun kit/main.ts work <code>        does the training that an agent asked for over the server's MCP address
  *   bun kit/main.ts env <robot>        a training ring for other languages, see bridge.ts
  */
 import { readFileSync } from 'node:fs';
@@ -11,7 +11,8 @@ import { serve } from '../src/workers/protocol.ts';
 import { bridge } from './bridge.ts';
 import { type Args, check, type Command, COMMANDS, Problem } from './commands.ts';
 import { Lab } from './lab.ts';
-import { mcp } from './mcp.ts';
+import { SERVER } from './online.ts';
+import { work } from './work.ts';
 
 // Standard output carries answers, so whatever the physics engine has to say goes elsewhere.
 console.log = console.info = console.warn = console.error;
@@ -35,7 +36,7 @@ function parse(c: Pick<Command, 'name' | 'args' | 'plain'>, words: string[]): Ar
 const HELP = `Servo Sumo for agents
 
 ${COMMANDS.map(c => `  ${[c.name, ...(c.plain ?? []).map(p => (c.needs?.includes(p) ? `<${p}>` : `[${p}]`))].join(' ').padEnd(20)} ${c.about.split('. ')[0].replace(/\.$/, '')}.`).join('\n')}
-  mcp                  Runs as an MCP server with all of the above.
+  work <code>          Does the training that an agent asked for over ${SERVER}/mcp.
   env <robot>          A ring for training with your own code, in any language. See the guide.
 
 "<command> --help" shows its options. Answers are JSON.
@@ -44,8 +45,9 @@ Robots are kept in ~/.servo-sumo, or in SERVO_SUMO_DIR.`;
 async function main([name, ...words]: string[]) {
   const say = (s: string) => process.stdout.write(`${s}\n`), pool = (n?: number) => nodePool(n, new URL(import.meta.url));
   if (!name || name === 'help' || name === '--help') return say(HELP);
+  if (name === 'mcp') throw new Problem(`The MCP server is now at ${SERVER}/mcp. Add that address to your agent instead of this command.`);
+  if (name === 'work') return work(words[0], pool);
   const lab = new Lab(pool);
-  if (name === 'mcp') return mcp(lab);
   if (name === 'env') {
     const env = { name, plain: ['robot'], args: { robot: { type: 'string', description: '' }, against: { type: 'array', description: '' }, envs: { type: 'integer', description: '' } } } as const;
     return bridge(lab, parse(env as never, words) as never);
@@ -55,7 +57,7 @@ async function main([name, ...words]: string[]) {
   if (words.includes('--help')) return say(`${c.about}\n\n${Object.entries(c.args).map(([k, a]) => `  --${k}  ${a.description}`).join('\n')}`);
   const a = check(c, parse(c, words));
   let out = await c.run(lab, a);
-  // Over MCP the agent asks again. Here the command just takes until the player has decided.
+  // The command takes until the player has decided.
   while (name === 'register' && (out as { state?: string }).state === 'waiting') out = await c.run(lab, a);
   if (name !== 'train') return say(typeof out === 'string' ? out : JSON.stringify(out, null, 2));
   process.on('SIGINT', () => { lab.stop().catch(() => {}); });

@@ -17,6 +17,7 @@ import { Busy, Physics } from '../../server/physics.ts';
 import { League } from '../../server/league.ts';
 import { LIMITS, RATING } from '../../server/limits.ts';
 import { Players } from '../../server/players.ts';
+import { TOOLS } from '../../server/agent.ts';
 import { Ranked } from '../../server/ranked.ts';
 
 const ORIGIN = 'https://sumo.test', house = JSON.parse(readFileSync('public/house-brains.json', 'utf8')).robots;
@@ -63,7 +64,7 @@ beforeEach(async () => {
   db = openDb(':memory:'); result = { winner: 0, reason: 'ring-out', time: 5 }; people = { gh1: 101 };
   ranked = new Ranked(db, { weigh: async () => 3, fight: async () => result }, 'game-1');
   await ranked.open(house);
-  app = createApp({ db, ranked, origin: ORIGIN, keys: { google: { id: 'g', secret: 's' }, github: { id: 'h', secret: 's' } }, dist: '/nonexistent', fetch: providers });
+  app = createApp({ db, ranked, physics: { weigh: async () => 3, fight: async () => ({ ...result, breaks: [{ side: 1 as const, path: 'front' }] }) }, origin: ORIGIN, keys: { google: { id: 'g', secret: 's' }, github: { id: 'h', secret: 's' } }, dist: '/nonexistent', fetch: providers });
 });
 
 describe('players', () => {
@@ -390,6 +391,7 @@ describe('agents', () => {
     const r = await app(new Request(`${ORIGIN}/agents.md`)), text = await r.text();
     expect(r.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
     expect(text).not.toMatch(/\{\{|undefined|NaN/);
+    for (const t of TOOLS) expect(text).toContain(`- \`${t.name}\`: `);
     for (const c of COMMANDS) expect(text).toContain(`### ${c.name}\n`);
     const links = new Set(text.match(/https:\/\/sumo\.test\/kit\/[\w.-]+/g));
     expect(links.size).toBe(4);
@@ -426,8 +428,298 @@ describe('agents', () => {
       for (let i = 0; i < 2; i++) expect((await sumo('retire', own.ranked_id)).out).toEqual({ retired: own.ranked_id });
       expect(await (await app(new Request(`${ORIGIN}/api/robots/${own.ranked_id}`))).status).toBe(404);
       expect((await sumo('build')).code).toBe(1);
+      // Training that an agent asked for at /mcp, done by this command. The agent's key works there too.
+      const { key } = Object.values(JSON.parse(readFileSync(`${dir}/home/account.json`, 'utf8')))[0] as { key: string };
+      const tool = async (name: string, args: object) => JSON.parse((await call('POST', '/mcp', key, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).body.result.content[0].text);
+      await tool('build', { name: 'Far Bot', like: one.id });
+      const had = (await tool('robot', { name: 'Far Bot' })).rounds_trained, { or_run } = await tool('train', { name: 'Far Bot', rounds: 2, pairs: 2, episodes: 1, against: [one.id] });
+      expect((await app(new Request(or_run.split(' ')[2]))).status).toBe(200);
+      expect((await sumo('work', or_run.split(' ').at(-1))).out).toEqual({ robot: 'Far Bot', state: 'finished' });
+      expect(await tool('training', {})).toMatchObject({ state: 'finished', round: 2, saved_rounds: 2 });
+      expect((await tool('robot', { name: 'Far Bot' })).rounds_trained).toBe(had + 2);
+      expect((await sumo('work', 'wrong')).err).toMatch(/expired/);
+      expect((await sumo('mcp')).err).toMatch(/\/mcp/);
     } finally { server.stop(true); rmSync(dir, { recursive: true, force: true }); }
   }, 60_000);
+});
+
+describe('agents at /mcp', () => {
+  const BACK = 'https://claude.ai/api/mcp/auth_callback', verifier = 'v'.repeat(50), challenge = createHash('sha256').update(verifier).digest('base64url');
+  const post = async (path: string, body: string | URLSearchParams, headers: Record<string, string> = {}) => { const r = await app(new Request(ORIGIN + path, { method: 'POST', body, headers })); return { status: r.status, headers: r.headers, body: await r.json().catch(() => null) as any }; };
+  const register = async (redirect_uris: unknown = [BACK], client_name = 'Claude') => post('/oauth/register', JSON.stringify({ redirect_uris, client_name }));
+  const query = (client_id: string, more: Record<string, string> = {}) => new URLSearchParams({ response_type: 'code', client_id, redirect_uri: BACK, code_challenge: challenge, code_challenge_method: 'S256', state: 's&1', resource: `${ORIGIN}/mcp`, ...more }).toString();
+  const token = (form: Record<string, string>) => post('/oauth/token', new URLSearchParams(form));
+  const approve = async (v: Visitor, q: string) => new URL((await v.json('POST', '/api/authorize', { query: q, allow: true })).body.to).searchParams;
+  async function connect(v: Visitor) {
+    const client_id = (await register()).body.client_id as string, code = (await approve(v, query(client_id))).get('code')!;
+    return { client_id, code, ...(await token({ grant_type: 'authorization_code', client_id, code, redirect_uri: BACK, code_verifier: verifier, resource: `${ORIGIN}/mcp` })).body as { access_token: string; refresh_token: string } };
+  }
+  const rpc = (key: string | undefined, method: string, params: object = {}, headers: Record<string, string> = {}) => post('/mcp', JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), { ...(key && { authorization: `Bearer ${key}` }), ...headers });
+  const tool = async (key: string, name: string, args: object = {}) => { const { result: r } = (await rpc(key, 'tools/call', { name, arguments: args })).body, text = r.content[0].text; return r.isError ? { error: text } : JSON.parse(text); };
+  const work = (code: string, path: string, body: object) => post(`/api/work${path}`, JSON.stringify({ runner: 'pc', ...body }), { authorization: `Bearer ${code}` });
+
+  test('an app finds its way from the address alone, and the player lets it in', async () => {
+    const no = await rpc(undefined, 'initialize'), meta = no.headers.get('www-authenticate')!.match(/resource_metadata="([^"]+)"/)![1];
+    expect(no.status).toBe(401);
+    const about = await (await app(new Request(meta))).json() as any;
+    expect(about.resource).toBe(`${ORIGIN}/mcp`);
+    const site = await (await app(new Request(`${about.authorization_servers[0]}/.well-known/oauth-authorization-server`))).json() as any;
+    expect(site).toMatchObject({ issuer: ORIGIN, code_challenge_methods_supported: ['S256'], registration_endpoint: `${ORIGIN}/oauth/register` });
+    const v = await guest(), { client_id } = (await register()).body, q = query(client_id), page = (await app(new Request(`${site.authorization_endpoint}?${q}`))).headers.get('location')!;
+    expect(page.startsWith(`${ORIGIN}/#/connect/app/`)).toBe(true);
+    expect(decodeURIComponent(page.split('/').at(-1)!)).toBe(q);
+    expect((await v.json('GET', `/api/authorize?${q}`)).body).toEqual({ name: 'Claude', host: 'claude.ai', local: false });
+    const back = await approve(v, q);
+    expect(back.get('state')).toBe('s&1'); expect(back.get('iss')).toBe(ORIGIN);
+    const form = { grant_type: 'authorization_code', client_id, code: back.get('code')!, redirect_uri: BACK, code_verifier: verifier }, t = await token(form);
+    expect(t).toMatchObject({ status: 200, body: { token_type: 'Bearer', expires_in: 3600 } });
+    expect(JSON.stringify(db.query('SELECT * FROM apps').all())).not.toContain(t.body.access_token);
+    expect((await token(form)).body.error).toBe('invalid_grant');
+    expect((await tool(t.body.access_token, 'robots')).player).toBe('Ann');
+    // It is no key for the rest of the site.
+    expect((await v.send('GET', '/api/me', undefined, { authorization: `Bearer ${t.body.access_token}` })).status).toBe(401);
+    const [entry] = (await v.json('GET', '/api/apps')).body;
+    expect(entry).toMatchObject({ name: 'Claude', host: 'claude.ai' });
+    const stranger = await guest('Eve');
+    expect((await stranger.json('DELETE', `/api/apps/${entry.id}`)).status).toBe(404);
+    expect((await v.json('DELETE', `/api/apps/${entry.id}`)).status).toBe(200);
+    expect((await rpc(t.body.access_token, 'ping')).status).toBe(401);
+  });
+  test('answers go nowhere the app did not register, and only the player gives them', async () => {
+    for (const bad of [['http://evil.test/cb'], ['javascript:alert(1)'], [], 'x', ['https://a.test/#x'], ['cursor://x']]) expect((await register(bad)).body.error).toBe('invalid_redirect_uri');
+    const v = await guest(), { client_id } = (await register(['http://localhost/callback', BACK])).body;
+    const ask = async (more: Record<string, string>) => (await v.json('GET', `/api/authorize?${query(client_id, more)}`)).status;
+    expect(await ask({ redirect_uri: 'http://localhost:5123/callback' })).toBe(200);
+    for (const bad of [{ redirect_uri: 'https://evil.test/' }, { redirect_uri: 'http://localhost:5123/other' }, { redirect_uri: 'http://127.0.0.1:5/callback' }, { redirect_uri: `${BACK}/x` }, { code_challenge_method: 'plain' }, { resource: 'https://other.test/mcp' }, { client_id: 'x' }]) expect(await ask(bad)).toBe(400);
+    const q = query(client_id);
+    expect((await v.send('POST', '/api/authorize', { query: q, allow: true }, { origin: 'https://evil.test' })).status).toBe(403);
+    expect((await new Visitor().json('POST', '/api/authorize', { query: q, allow: true })).status).toBe(401);
+    v.shows = 'somebody'; expect((await v.json('POST', '/api/authorize', { query: q, allow: true })).status).toBe(412); v.shows = null;
+    const no = new URL((await v.json('POST', '/api/authorize', { query: q, allow: false })).body.to).searchParams;
+    expect(no.get('error')).toBe('access_denied'); expect(no.has('code')).toBe(false);
+    // A wrong verifier uses the code up.
+    const code = (await approve(v, q)).get('code')!, form = { grant_type: 'authorization_code', client_id, code, redirect_uri: BACK };
+    expect((await token({ ...form, code_verifier: 'wrong' })).body.error).toBe('invalid_grant');
+    expect((await token({ ...form, code_verifier: verifier })).body.error).toBe('invalid_grant');
+  });
+  test('tokens are renewed, and an old one that turns up later ends the connection', async () => {
+    const v = await guest(), one = await connect(v), renew = (refresh_token: string) => token({ grant_type: 'refresh_token', client_id: one.client_id, refresh_token });
+    const two = (await renew(one.refresh_token)).body;
+    expect((await rpc(one.access_token, 'ping')).status).toBe(401);
+    expect((await rpc(two.access_token, 'ping')).status).toBe(200);
+    expect((await renew(one.refresh_token)).body.error).toBe('invalid_grant');
+    expect((await rpc(two.access_token, 'ping')).status).toBe(200);
+    db.run('UPDATE apps SET refreshed_at = refreshed_at - 120000');
+    expect((await renew(one.refresh_token)).body.error).toBe('invalid_grant');
+    expect((await rpc(two.access_token, 'ping')).status).toBe(401);
+    const three = await connect(v), now = Date.now;
+    try { Date.now = () => now() + 3_601_000; expect((await rpc(three.access_token, 'ping')).status).toBe(401); } finally { Date.now = now; }
+  });
+  test('speaks the new and the older protocol', async () => {
+    const { access_token: key } = await connect(await guest()), V = 'io.modelcontextprotocol/protocolVersion', modern = { _meta: { [V]: '2026-07-28' } };
+    const old = await rpc(key, 'initialize', { protocolVersion: '2025-06-18' });
+    expect(old.body.result).toMatchObject({ protocolVersion: '2025-06-18', serverInfo: { name: 'servo-sumo' } });
+    expect((await rpc(key, 'tools/list')).body.result.tools.map((t: any) => t.name)).toEqual(TOOLS.map(t => t.name));
+    const h = { 'mcp-protocol-version': '2026-07-28', 'mcp-method': 'tools/list' };
+    expect((await rpc(key, 'tools/list', modern, h)).body.result.resultType).toBe('complete');
+    expect(await rpc(key, 'tools/list', modern, { ...h, 'mcp-method': 'ping' })).toMatchObject({ status: 400, body: { error: { code: -32020 } } });
+    expect(await rpc(key, 'tools/call', { ...modern, name: 'robots' }, { ...h, 'mcp-method': 'tools/call', 'mcp-name': 'delete' })).toMatchObject({ status: 400, body: { error: { code: -32020 } } });
+    expect(await rpc(key, 'nope', modern, { ...h, 'mcp-method': 'nope' })).toMatchObject({ status: 404, body: { error: { code: -32601 } } });
+    expect(await rpc(key, 'ping', {}, { 'mcp-protocol-version': '1999-01-01' })).toMatchObject({ status: 400, body: { error: { code: -32022 } } });
+    const auth = { authorization: `Bearer ${key}` };
+    expect((await post('/mcp', JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), auth)).status).toBe(202);
+    expect((await app(new Request(`${ORIGIN}/mcp`, { headers: auth }))).status).toBe(405);
+    expect((await rpc(key, 'ping', {}, { origin: 'https://evil.test' })).status).toBe(403);
+    expect((await tool(key, 'build', { nam: 'x' })).error).toMatch(/needs "name"/);
+  });
+  test('an agent builds, trains on the player\'s computer, practises and fights', async () => {
+    const v = await guest(), { access_token: key } = await connect(v);
+    expect(await tool(key, 'build', { name: 'Iron Ann', like: one.id })).toMatchObject({ name: 'Iron Ann', problems: [] });
+    expect((await tool(key, 'build', { name: one.name, like: one.id })).error).toMatch(/house robot/);
+    const had = (await tool(key, 'robot', { name: 'iron ann' })).rounds_trained as number, t = await tool(key, 'train', { name: 'Iron Ann', rounds: 6, against: [one.id] });
+    expect(t).toMatchObject({ state: 'waiting for a computer', robot: 'Iron Ann', of: 6 });
+    const code = t.open.split('/').at(-1) as string;
+    expect(t.open).toStartWith(`${ORIGIN}/#/run/`); expect(t.or_run).toEndWith(` work ${code}`);
+    expect((await tool(key, 'train', { name: 'Iron Ann' })).error).toMatch(/under way/);
+    expect((await tool(key, 'build', { name: 'Iron Ann', like: one.id })).error).toMatch(/in training/);
+    expect((await work('wrong', '', {})).status).toBe(401);
+    // The code opens nothing else.
+    expect((await rpc(code, 'ping')).status).toBe(401);
+    const { job, game } = (await work(code, '', {})).body;
+    expect(game).toBe('game-1'); expect(job).toMatchObject({ robot: 'Iron Ann', of: 6, done: 0, plan: [['spar', 6]] }); expect(job.sparring).toHaveLength(1);
+    expect((await work(code, '', { runner: 'laptop' })).body).toMatchObject({ job: null, busy: true });
+    expect((await work(code, `/${job.id}`, { runner: 'laptop', state: 'finished' })).body.go).toBe(false);
+    const brain = { ...job.brain, generations: job.brain.generations + 5, version: job.brain.version + 1 };
+    expect((await work(code, `/${job.id}`, { round: 5, brain: { ...brain, theta: [1] } })).status).toBe(400);
+    expect((await work(code, `/${job.id}`, { round: 5, average: 2.5, brain })).body.go).toBe(true);
+    await work(code, `/${job.id}`, { round: 6 });
+    expect(await tool(key, 'training')).toMatchObject({ state: 'running', round: 6, saved_rounds: 5, average: 2.5 });
+    expect((await tool(key, 'robot', { name: 'Iron Ann' })).rounds_trained).toBe(had + 5);
+    // The page closes, and another computer goes on from what was saved.
+    await work(code, `/${job.id}`, { state: 'queued' });
+    expect((await work(code, '', { runner: 'laptop' })).body.job).toMatchObject({ done: 5 });
+    // One that has gone silent is replaced.
+    expect((await work(code, '', {})).body.busy).toBe(true);
+    db.run('UPDATE trainings SET beat_at = 1');
+    expect((await tool(key, 'training')).state).toBe('waiting for a computer');
+    expect((await work(code, '', {})).body.job.id).toBe(job.id);
+    expect((await tool(key, 'stop')).state).toBe('stopped');
+    expect((await work(code, `/${job.id}`, { round: 6, brain })).body.go).toBe(false);
+    // An open page keeps its code for the next training.
+    expect((await tool(key, 'train', { name: 'Iron Ann', lesson: 'move', rounds: 1 })).open).toBe(t.open);
+    expect((await work(code, '', {})).body.job.sparring).toEqual([]);
+
+    const p = await tool(key, 'practice', { name: 'Iron Ann', against: [one.id], fights: 2 });
+    expect(p).toMatchObject({ won: 1, lost: 1, opponents: [{ you_lost_parts: { front: 1 }, they_lost_parts: { front: 1 } }] });
+    const [f] = await tool(key, 'fight', { name: 'Iron Ann' });
+    expect(f).toMatchObject({ result: 'win', watch: `${ORIGIN}/#/replay/${f.fight}` });
+    expect((await tool(key, 'practice', { name: 'Iron Ann', against: [f.opponent_id], fights: 1 })).opponents).toHaveLength(1);
+    const { garage: [own], ranked: [entry] } = await tool(key, 'robots');
+    expect(entry).toMatchObject({ id: own.ranked_id, name: 'Iron Ann', won: 1 });
+    expect(await active(v)).toEqual(['Iron Ann']);
+    // One fight is not enough for a rank, and the agent gets to know that.
+    expect((await tool(key, 'ranking')).find((r: any) => r.mine)).toMatchObject({ rank: null, settled: false, margin: expect.any(Number) });
+    expect(await tool(key, 'fights', { name: 'Iron Ann' })).toHaveLength(1);
+    expect(await tool(key, 'retire', { id: own.ranked_id })).toEqual({ retired: own.ranked_id });
+  }, 20_000);
+  test('a robot from the website goes on as the same robot, and everything survives signing in', async () => {
+    const v = await guest(), { access_token: key } = await connect(v);
+    await fight(v, 'web-1');
+    const [r] = await mine(v);
+    expect((await tool(key, 'adopt', { id: r.id })).id).toBe('web-1');
+    expect((await tool(key, 'adopt', { id: r.id })).error).toMatch(/already in your garage/);
+    rest(); await tool(key, 'fight', { name: 'Bot' });
+    expect(await mine(v)).toMatchObject([{ id: r.id, matches: 2 }]);
+    await tool(key, 'train', { name: 'Bot', lesson: 'move', rounds: 1 });
+    const old = await guest('Old'); await old.signIn('google', 'p1'); await v.signIn('google', 'p1');
+    expect(await tool(key, 'robots')).toMatchObject({ player: 'Old', garage: [{ name: 'Bot' }] });
+    expect((await tool(key, 'training')).robot).toBe('Bot');
+    expect((await v.send('DELETE', '/api/me')).status).toBe(200);
+    expect((await rpc(key, 'ping')).status).toBe(401);
+    for (const t of ['apps', 'garage', 'trainings']) expect(db.query(`SELECT * FROM ${t}`).all()).toEqual([]);
+  }, 20_000);
+  /** A robot and a training that waits. Skips the tool's short wait for an open page. */
+  async function waiting(key: string, name = 'Bot') {
+    await tool(key, 'build', { name, like: one.id });
+    return (await tool(key, 'train', { name, lesson: 'move', rounds: 5 })).open.split('/').at(-1) as string;
+  }
+  const link = async (key: string) => ((await tool(key, 'training')).open as string).split('/').at(-1)!;
+  test('a disconnected agent can no longer train, and the job waits for another', async () => {
+    const v = await guest(), one = await connect(v), two = await connect(v), code = await waiting(one.access_token), { job } = (await work(code, '', {})).body;
+    await v.json('DELETE', `/api/apps/${(await v.json('GET', '/api/apps')).body[0].id}`);
+    for (const path of ['', `/${job.id}`]) expect((await work(code, path, { round: 5, brain: job.brain })).status).toBe(401);
+    const next = await link(two.access_token);
+    expect(next).not.toBe(code);
+    expect((await work(next, '', {})).body.job.id).toBe(job.id);
+    // The same goes for a key that is replaced, and for an app whose old token turns up again.
+    await v.json('POST', '/api/key');
+    expect((await work(next, '', {})).status).toBe(200);
+    await v.json('POST', '/api/key');
+    expect((await work(next, '', {})).status).toBe(401);
+    const last = await link(two.access_token), renew = () => token({ grant_type: 'refresh_token', client_id: two.client_id, refresh_token: two.refresh_token });
+    await renew(); db.run('UPDATE apps SET refreshed_at = refreshed_at - 120000'); await renew();
+    expect((await work(last, '', {})).status).toBe(401);
+  }, 20_000);
+  test('a code withdrawn while a request is still arriving is worth nothing', async () => {
+    const v = await guest(), { access_token: key } = await connect(v), code = await waiting(key), { job } = (await work(code, '', {})).body;
+    const before = db.query('SELECT brain FROM garage').get();
+    // Sends the first half, lets the player disconnect the agent, then sends the rest.
+    const slow = async (code: string, path: string, body: object) => {
+      const text = JSON.stringify({ runner: 'pc', ...body }), gate = Promise.withResolvers<void>();
+      const stream = new ReadableStream({ async start(c) { c.enqueue(new TextEncoder().encode(text.slice(0, 5))); await gate.promise; c.enqueue(new TextEncoder().encode(text.slice(5))); c.close(); } });
+      const answer = app(new Request(`${ORIGIN}/api/work${path}`, { method: 'POST', headers: { authorization: `Bearer ${code}` }, body: stream }));
+      await Bun.sleep(20);
+      await v.json('DELETE', `/api/apps/${(await v.json('GET', '/api/apps')).body[0].id}`);
+      gate.resolve();
+      return (await answer).status;
+    };
+    expect(await slow(code, `/${job.id}`, { round: 5, brain: { ...job.brain, generations: 1 } })).toBe(401);
+    expect(db.query('SELECT brain FROM garage').get()).toEqual(before);
+    expect(await slow(await link((await connect(v)).access_token), '', {})).toBe(401);
+    expect(db.query('SELECT state, runner FROM trainings').get()).toEqual({ state: 'queued', runner: null });
+  }, 20_000);
+  test('an expired link is replaced when the agent asks again', async () => {
+    const { access_token: key } = await connect(await guest()), code = await waiting(key);
+    db.run('UPDATE trainings SET seen_at = seen_at - 90000000');
+    expect((await work(code, '', {})).status).toBe(401);
+    const next = await link(key);
+    expect(next).not.toBe(code);
+    expect(await link(key)).toBe(next);
+    expect((await work(next, '', {})).body.job.robot).toBe('Bot');
+  }, 20_000);
+  test('neither an outdated runner nor one that hung up takes the job', async () => {
+    const { access_token: key } = await connect(await guest()), code = await waiting(key);
+    expect((await work(code, '', { runner: 'old', game: 'game-0' })).body).toEqual({ job: null, busy: false, game: 'game-1' });
+    await tool(key, 'stop');
+    const server = Bun.serve({ port: 0, fetch: r => app(r) }), gone = new AbortController();
+    try {
+      const held = fetch(`${server.url}api/work`, { method: 'POST', signal: gone.signal, headers: { authorization: `Bearer ${code}` }, body: JSON.stringify({ runner: 'gone', wait: true }) }).catch(() => 'hung up');
+      await Bun.sleep(300); gone.abort(); expect(await held).toBe('hung up');
+      expect((await tool(key, 'train', { name: 'Bot', lesson: 'move', rounds: 5 })).state).toBe('waiting for a computer');
+      expect((await work(code, '', { runner: 'next', game: 'game-1' })).body.job.robot).toBe('Bot');
+    } finally { server.stop(true); }
+  }, 20_000);
+  test('signing in keeps the training that is under way', async () => {
+    for (const active of ['guest', 'account']) {
+      const account = await guest('Old'), v = await guest('Phone'), keys = { account: (await connect(account)).access_token, guest: (await connect(v)).access_token };
+      await account.signIn('google', active);
+      const codes = { account: await waiting(keys.account, 'Account Bot'), guest: await waiting(keys.guest, 'Guest Bot') };
+      await tool(keys[active === 'guest' ? 'account' : 'guest'], 'stop');
+      await v.signIn('google', active);
+      expect(await tool(keys.guest, 'training')).toMatchObject({ robot: active === 'guest' ? 'Guest Bot' : 'Account Bot', state: 'waiting for a computer' });
+      expect((await work(codes[active as 'guest' | 'account'], '', {})).body.job).toBeTruthy();
+      expect((await tool(keys.guest, 'robots')).garage).toHaveLength(2);
+    }
+  }, 30_000);
+  test('an agent that is disconnected while it waits gets no new link', async () => {
+    const v = await guest(), agent = await connect(v), other = await connect(v), code = await waiting(agent.access_token);
+    await work(code, '', {});
+    // Renewing its token is no disconnect, though the old one stops working.
+    const calm = tool(other.access_token, 'training', { wait: 2 });
+    await Bun.sleep(200); await token({ grant_type: 'refresh_token', client_id: other.client_id, refresh_token: other.refresh_token });
+    expect((await calm).state).toBe('running');
+    const drop = async (held: Promise<any>, act: () => Promise<unknown>) => { await Bun.sleep(300); await act(); const r = await held; expect(r.error).toMatch(/disconnected/); expect(JSON.stringify(r)).not.toContain('/run/'); };
+    const disconnect = async () => { for (const a of (await v.json('GET', '/api/apps')).body) await v.json('DELETE', `/api/apps/${a.id}`); };
+    await drop(tool(agent.access_token, 'training', { wait: 20 }), disconnect);
+    // While train waits for an open page.
+    const again = await connect(v);
+    await tool(again.access_token, 'stop');
+    await drop(tool(again.access_token, 'train', { name: 'Bot', lesson: 'move', rounds: 5 }), disconnect);
+    // With a key instead, which a new one replaces.
+    const { key } = (await v.json('POST', '/api/key')).body;
+    await work(await link(key), '', {});
+    await drop(tool(key, 'training', { wait: 20 }), () => v.json('POST', '/api/key'));
+  }, 30_000);
+  test('a guest\'s training never replaces what the account\'s copy of the robot has learned', async () => {
+    const account = await guest('Old'), v = await guest('Phone'), keys = { account: (await connect(account)).access_token, guest: (await connect(v)).access_token };
+    await account.signIn('google', 'p1');
+    for (const [who, key] of [[account, keys.account], [v, keys.guest]] as const) { await fight(who, 'web-1'); await tool(key, 'adopt', { id: (await mine(who))[0].id }); }
+    const had = (await tool(keys.account, 'robot', { name: 'Bot' })).rounds_trained;
+    // The guest's copy starts over, so its brain would be a loss.
+    await tool(keys.guest, 'build', { name: 'Bot', fresh: true });
+    const { open } = await tool(keys.guest, 'train', { name: 'Bot', lesson: 'move', rounds: 6 }), code = open.split('/').at(-1), { job } = (await work(code, '', {})).body;
+    await v.signIn('google', 'p1');
+    expect((await work(code, `/${job.id}`, { round: 6, brain: { ...job.brain, generations: 6 } })).status).toBe(401);
+    expect(await tool(keys.guest, 'training')).toMatchObject({ state: 'none' });
+    expect((await tool(keys.guest, 'robots')).garage).toMatchObject([{ id: 'web-1', rounds_trained: had }]);
+  }, 20_000);
+  test('fights can be looked up for every kind of robot', async () => {
+    const { access_token: key } = await connect(await guest());
+    await tool(key, 'build', { name: 'Bot', like: one.id });
+    const [f] = await tool(key, 'fight', { name: 'Bot' }), { garage: [own] } = await tool(key, 'robots');
+    // The first opponent is always a house robot, whose id is a word.
+    for (const [name, result] of [[f.opponent_id, 'loss'], ['Bot', 'win'], [own.id, 'win'], [own.ranked_id, 'win']]) expect(await tool(key, 'fights', { name })).toMatchObject([{ fight: f.fight, result }]);
+    expect((await tool(key, 'fights', { name: 'nobody' })).error).toMatch(/no "nobody"/);
+  });
+  test('garage and practice have limits', async () => {
+    const { access_token: key } = await connect(await guest());
+    for (let i = 0; i < LIMITS.garage; i++) expect((await tool(key, 'build', { name: `R${i}`, like: one.id })).error).toBeUndefined();
+    expect((await tool(key, 'build', { name: 'More', like: one.id })).error).toMatch(/Delete one/);
+    expect(await tool(key, 'delete', { name: 'R0' })).toMatchObject({ deleted: 'R0' });
+    const many = () => tool(key, 'practice', { name: 'R1', against: Array(20).fill(one.id), fights: 20 });
+    expect((await many()).won).toBe(200); await many();
+    expect((await many()).error).toMatch(/practice fights a day/);
+  });
 });
 
 describe('background fights', () => {
@@ -577,6 +869,7 @@ test('a database from before agents is brought up to date', () => {
   try {
     // As that release left it: the same tables, without the later steps.
     const old = openDb(path);
+    for (const t of ['apps', 'garage', 'trainings']) old.run(`DROP TABLE ${t}`);
     for (const i of ['fights_shown', 'fights_a_version', 'fights_b_version', 'versions_robot_at']) old.run(`DROP INDEX ${i}`);
     for (const c of ['margin', 'prior', 'spread', 'settled']) old.run(`ALTER TABLE robots DROP COLUMN ${c}`);
     old.run('CREATE INDEX versions_robot ON versions(robot_id)'); old.run('ALTER TABLE fights DROP COLUMN quiet');

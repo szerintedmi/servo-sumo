@@ -17,7 +17,7 @@ for (const p of ['google', 'github'] as const) {
 const dist = env.DIST_DIR || 'dist', db = openDb(join(env.DATA_DIR || 'data', 'servo-sumo.db')), physics = new Physics(), ranked = new Ranked(db, physics, gameVersion());
 const house = Bun.file('public/house-brains.json');
 await ranked.open((await house.exists()) ? ((await house.json()).robots ?? {}) : {});
-const server = Bun.serve({ port, hostname: env.BIND_HOST || '127.0.0.1', maxRequestBodySize: 256_000, idleTimeout: 60, fetch: createApp({ db, ranked, origin, keys, dist }) });
+const server = Bun.serve({ port, hostname: env.BIND_HOST || '127.0.0.1', maxRequestBodySize: 256_000, idleTimeout: 60, fetch: createApp({ db, ranked, physics, origin, keys, dist }) });
 const league = env.BACKGROUND_FIGHTS === 'off' ? null : new League(ranked);
 void league?.run();
 console.log(`Servo Sumo on ${server.url} for ${origin}, sign-in: ${Object.keys(keys).join(', ') || 'guests only'}, game ${ranked.game}`);

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { check, COMMANDS } from '../kit/commands.ts';
 import { Lab } from '../kit/lab.ts';
-import { answer } from '../kit/mcp.ts';
+import { type Claim, run } from '../src/workers/runner.ts';
 import { type Reply, serve, WorkerPool } from '../src/workers/protocol.ts';
 
 /** Trains on this thread, so the test needs no worker file. */
@@ -364,21 +364,46 @@ describe('the browser login', () => {
   });
 });
 
-describe('MCP', () => {
-  it('offers every command to old and new clients', async () => {
-    expect(await answer(lab, { method: 'initialize', params: { protocolVersion: '2025-06-18' } })).toMatchObject({ protocolVersion: '2025-06-18' });
-    expect(await answer(lab, { method: 'server/discover' })).toMatchObject({ resultType: 'complete', supportedVersions: ['2026-07-28'] });
-    expect((await answer(lab, { method: 'tools/list' }) as any).tools.map((t: any) => t.name)).toEqual(COMMANDS.map(c => c.name));
-    await expect(answer(lab, { method: 'nope' })).rejects.toMatchObject({ code: -32601 });
-  });
-  it('answers mistakes with what to do about them', async () => {
-    const r = await answer(lab, { method: 'tools/call', params: { name: 'build', arguments: { nam: 'x' } } }) as any;
-    expect(r.isError).toBe(true); expect(r.content[0].text).toMatch(/needs "name"/);
+describe('arguments', () => {
+  it('are checked, with answers that say what to do', () => {
+    expect(() => check(COMMANDS.find(c => c.name === 'build')!, { nam: 'x' })).toThrow(/needs "name"/);
     const train = COMMANDS.find(c => c.name === 'train')!;
     expect(() => check(train, { name: 'a', rounds: 0 })).toThrow(/from 1/);
     expect(() => check(train, { name: 'a', rounds: 1.5 })).toThrow(/integer/);
     for (const lr of [NaN, Infinity]) expect(() => check(train, { name: 'a', lr })).toThrow(/number/);
     expect(() => check(train, { name: 'a', against: 'dozer' })).toThrow(/array of strings/);
     expect(() => check(train, { name: 'a', lesson: 'dance' })).toThrow(/one of/);
+  });
+});
+
+describe('training for an agent elsewhere', () => {
+  const course = async () => { await lab.build({ name: 'Al', design: car() }); const { design, brain } = lab.mine('Al'); return { id: 'j', robot: 'Al', of: 7, design, brain: brain!, sparring: [], options: { pairs: 2, episodes: 1 }, plan: [['move', 3], ['push', 4]] as [any, number][] }; };
+  /** A server with one job. `answer` may throw or say stop. */
+  async function play(job: any, answer: (path: string, body: any) => any = () => ({ go: true }), stop = new AbortController()) {
+    const sent: any[] = [], ends: string[] = [];
+    let given = false;
+    await run({ signal: stop.signal, pool, pause: 1, begin() {}, lap() {}, end: (_, state) => { ends.push(state); }, idle: () => false,
+      async call(path, body) { if (!path) { const c: Claim = { job: given ? null : job, game: 'g' }; given = true; return c; } sent.push(body); return answer(path, body); } });
+    return { sent, ends, kept: sent.filter(b => b.brain) };
+  }
+  it('goes on where the last computer stopped, and survives a server that is away for a moment', async () => {
+    let fails = 2;
+    const { kept, sent, ends } = await play({ ...await course(), done: 2 }, (_, b) => { if (b.brain && fails-- > 0) throw new Error('away'); return { go: true }; });
+    expect(ends).toEqual(['finished']);
+    expect(kept.at(-1)).toMatchObject({ round: 7, brain: { generations: 5 } });
+    expect(new Set(kept.map(k => k.round))).toEqual(new Set([3, 7]));
+    expect(sent.at(-1).state).toBe('finished');
+  });
+  it('names its game when it asks for work, and gives up if the server has another', async () => {
+    const asked: any[] = [];
+    await expect(run({ signal: new AbortController().signal, pool, game: 'old', begin() {}, lap() {}, end() {}, idle: () => true, async call(_, body) { asked.push(body); return { job: null, game: 'new' }; } })).rejects.toThrow(/updated/);
+    expect(asked).toMatchObject([{ game: 'old' }]);
+  });
+  it('stops when told to, and hands the job back when it is closed', async () => {
+    const told = await play(await course(), () => ({ go: false }));
+    expect(told.ends).toEqual(['stopped']); expect(told.sent).toHaveLength(1);
+    const stop = new AbortController(), closed = await play(await course(), () => { stop.abort(); return { go: true }; }, stop);
+    expect(closed.ends).toEqual(['stopped']); expect(closed.sent.at(-1)).toMatchObject({ state: 'queued' });
+    expect(closed.sent.some(b => b.state === 'failed')).toBe(false);
   });
 });

@@ -67,8 +67,8 @@ export const COMMANDS: Command[] = [
     run: (lab, a) => lab.online.register(a.name, a.key),
   },
   { name: 'fight', plain: ['name'], needs: ['name'], about: 'Ranked fights online. The robot goes along as it is in your garage: the first fight enters it in the ranking, later ones bring its entry up to date. Its design and brain become public. The server picks an opponent near its rating. Rivals are saved to your garage as "rival/name", so you can practise against them.', args: { name: NAME, times: count('How many, one after another. Default 1.', 1, 10) }, run: (lab, a) => lab.online.fight(a.name, a.times) },
-  { name: 'ranking', about: 'The online ranking.', args: { top: count('How many robots. Default 25.', 1, 100) }, run: (lab, a) => lab.online.ranking(a.top) },
-  { name: 'fights', plain: ['name'], about: 'Recent ranked fights: everyone\'s, or those of one of your robots.', args: { name: { type: 'string', description: 'The id of one of your ranked robots, or its name if no other has it.' } }, run: (lab, a) => lab.online.fights(a.name) },
+  { name: 'ranking', about: 'The online ranking. "margin" is the typical error of "elo". While "settled" is false the server runs more fights by itself, and "rank" is null. Robots too close to tell apart share a rank.', args: { top: count('How many robots. Default 25.', 1, 100) }, run: (lab, a) => lab.online.ranking(a.top) },
+  { name: 'fights', plain: ['name'], about: 'Recent ranked fights: everyone\'s, or all of one of your robots, with those the server ran by itself.', args: { name: { type: 'string', description: 'The id of one of your ranked robots, or its name if no other has it.' } }, run: (lab, a) => lab.online.fights(a.name) },
   { name: 'scout', plain: ['fight'], needs: ['fight'], about: 'Saves both robots of a ranked fight as rivals to practise against.', args: { fight: { type: 'string', description: 'The id of the fight.' } }, run: (lab, a) => lab.online.scout(a.fight) },
   {
     name: 'retire', plain: ['id'], needs: ['id'], about: 'Takes a robot off the ranking. It keeps its rating and returns with its next ranked fight.',

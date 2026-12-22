@@ -268,11 +268,13 @@ input.time:disabled { opacity: .4; cursor: not-allowed; }
 .unknown { display: grid; justify-items: center; gap: .6rem; padding: 2.5rem 1.5rem; text-align: center; background: var(--paper); border: 2px dashed var(--line); }
 
 /* Leaderboard */
-.scroll { overflow-x: auto; margin-bottom: 2.5rem; }
+.scroll { overflow-x: auto; margin-bottom: .8rem; }
+.scroll + p { max-width: 65ch; margin-bottom: 2.5rem; }
 .ranks { width: 100%; border-collapse: collapse; min-width: 38rem; }
 .ranks th, .ranks td { padding: .3rem .9rem; text-align: left; border-bottom: 2px solid var(--sky); font-variant-numeric: tabular-nums; }
 .ranks thead :is(th, td) { border-color: var(--ink); }
 .ranks .rank, .ranks .elo { font: 400 1.25rem/1 var(--display); }
+.ranks .settling { display: block; color: var(--soft); }
 .ranks .mine { background: #fff3cf; }
 .who { display: flex; align-items: center; gap: .8rem; }
 .who small { display: block; font-weight: 500; color: var(--soft); }

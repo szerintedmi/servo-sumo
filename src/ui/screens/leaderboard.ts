@@ -21,13 +21,14 @@ export async function leaderboardScreen(): Promise<Screen> {
   return {
     title: 'Leaderboard', nav: 'leaderboard',
     el: h('div', { class: 'page board' }, h('div', { class: 'page-head' }, h('h1', {}, 'Leaderboard'), h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: () => void connectAgent() }, 'Connect an agent'), h('a', { class: 'btn main', href: '#/arena' }, 'Fight for a place'))),
-      board.length ? h('div', { class: 'scroll', tabindex: 0, role: 'region', 'aria-label': 'Rankings' }, h('table', { class: 'ranks' },
+      board.length ? [h('div', { class: 'scroll', tabindex: 0, role: 'region', 'aria-label': 'Rankings' }, h('table', { class: 'ranks' },
         h('thead', {}, h('tr', {}, ['Rank', 'Robot', 'Elo', 'Won-lost-drawn', 'Latest fights'].map(t => h('th', { scope: 'col' }, t)), h('td', {}))),
-        h('tbody', {}, board.map((r, i) => h('tr', { class: r.owner === 'me' ? 'mine' : '', 'data-robot': r.id },
-          h('td', { class: 'rank' }, i + 1),
+        h('tbody', {}, board.map(r => h('tr', { class: r.owner === 'me' ? 'mine' : '', 'data-robot': r.id },
+          h('td', { class: 'rank' }, r.rank ?? [h('span', { 'aria-hidden': 'true' }, '–'), h('span', { class: 'sr' }, 'No rank yet')]),
           h('th', { scope: 'row' }, h('div', { class: 'who' }, picture(r), h('span', {}, r.name, h('small', {}, r.owner === 'me' ? 'Yours' : r.owner === 'house' ? 'House' : r.player)))),
-          h('td', { class: 'elo' }, elo(r.elo)), h('td', { title: record(r) }, wld(r)), h('td', {}, stars(r)),
-          h('td', {}, r.owner === 'me' ? null : h('a', { class: 'btn small', href: `#/arena//${r.id}`, 'aria-label': `Friendly fight against ${r.name}` }, 'Friendly fight')))))))
+          h('td', {}, h('span', { class: 'elo' }, elo(r.elo)), ` ±${Math.round(r.margin)}`, r.settled ? null : h('small', { class: 'settling' }, `Settling, ${r.matches} ${r.matches === 1 ? 'fight' : 'fights'} so far`)), h('td', { title: record(r) }, wld(r)), h('td', {}, stars(r)),
+          h('td', {}, r.owner === 'me' ? null : h('a', { class: 'btn small', href: `#/arena//${r.id}`, 'aria-label': `Friendly fight against ${r.name}` }, 'Friendly fight'))))))),
+        h('p', { class: 'quiet' }, 'The server runs fights by itself until each Elo is reliable. ± is the typical error, and robots too close to tell apart share a rank. After new training a robot settles again, with a new record.')]
         : h('div', { class: 'empty' }, h('h2', {}, 'Nobody is ranked yet'), h('p', {}, 'Robots appear here with their first ranked fight.')),
       h('h2', {}, 'Recent fights'),
       fights.length ? h('ul', { class: 'history' }, fights.map(m => {

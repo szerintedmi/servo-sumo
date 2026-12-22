@@ -8,14 +8,18 @@ export type ProviderId = 'google' | 'github';
 export interface Me { player: { id: string; name: string; linked: ProviderId[] } | null; providers: ProviderId[]; game: string }
 export interface OnlineRobot {
   id: string; name: string; elo: number; wins: number; losses: number; draws: number; matches: number;
+  /** The typical error of `elo`. */
+  margin: number;
+  /** Enough fights for a reliable Elo. Until then the server runs more by itself. */
+  settled: boolean;
   /** On the leaderboard now. */
   active: boolean;
   owner: 'me' | 'house' | 'other'; player: string | null; design: Design;
   /** For the player's own robots: which robot in the garage it is. */
   source: string | null;
 }
-/** `form`: its latest results, oldest first. */
-export type RankedRobot = OnlineRobot & { form: ('win' | 'loss' | 'draw')[] };
+/** `form`: its latest results, oldest first. `rank`: shared by robots too close to tell apart, null while settling. */
+export type RankedRobot = OnlineRobot & { rank: number | null; form: ('win' | 'loss' | 'draw')[] };
 export interface OnlineFight { match: MatchRecord; data: ReplayData | null }
 
 async function call<T>(method: string, path: string, body?: unknown, player?: string): Promise<T> {

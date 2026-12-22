@@ -75,6 +75,9 @@ export class Players {
           this.db.query(`DELETE FROM sessions WHERE agent = 1 AND player_id IN (?1, ?2) AND rowid NOT IN (
             SELECT rowid FROM sessions WHERE agent = 1 AND player_id IN (?1, ?2) ORDER BY expires_at DESC, rowid DESC LIMIT 1)`).run(known.player_id, guest.id);
           this.db.query('UPDATE sessions SET player_id = ? WHERE player_id = ? AND agent = 1').run(known.player_id, guest.id);
+          this.db.query('UPDATE apps SET player_id = ? WHERE player_id = ?').run(known.player_id, guest.id);
+          // What the account already has goes on: its copy of a robot, and its training.
+          for (const t of ['garage', 'trainings']) this.db.query(`UPDATE OR IGNORE ${t} SET player_id = ? WHERE player_id = ?`).run(known.player_id, guest.id);
           this.db.query('DELETE FROM players WHERE id = ?').run(guest.id);
         }
         return known.player_id;

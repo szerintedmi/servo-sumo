@@ -40,6 +40,12 @@ export const online = {
   agentKey: (player: string) => call<{ key: string }>('POST', 'key', undefined, player),
   /** Allows the agent kit on this computer to fetch a key, with a code that works once. */
   connect: (challenge: string, player: string) => call<{ code: string }>('POST', 'connect', { challenge }, player),
+  /** What an app at /mcp asks for, as it came in the address. */
+  asks: (query: string) => call<{ name: string; host: string; local: boolean }>('GET', `authorize?${query}`),
+  /** The player's answer. Tells where the app wants the browser to go. */
+  authorize: (query: string, player: string | null) => call<{ to: string }>('POST', 'authorize', { query, allow: player !== null }, player ?? undefined),
+  apps: () => call<{ id: string; name: string; host: string; since: number }[]>('GET', 'apps'),
+  disconnect: (id: string, player: string) => call('DELETE', `apps/${encodeURIComponent(id)}`, undefined, player),
   signOut: () => call('POST', 'logout'),
   forget: (player: string) => call('DELETE', 'me', undefined, player),
   board: () => call<RankedRobot[]>('GET', 'board'),

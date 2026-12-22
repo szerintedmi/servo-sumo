@@ -46,6 +46,8 @@ A push to `main` runs the checks, builds the image, and deploys that exact image
    Run *Deploy* from the Actions tab.
 6. **Cloudflare cache**: add a cache rule for `http.host eq "sumo.geekmango.com" and starts_with(http.request.uri.path, "/assets/")`, *Eligible for cache*. The 6 MB physics file isn't cached by default. Its name changes with its content, so nothing needs purging.
 
+7. **Agents**: Claude calls `/mcp`, `/oauth/*` and `/.well-known/*` from Anthropic's servers, not from the player's browser. Bot protection or Cloudflare Access on those paths would break it.
+
 ## Run it
 
 On the VPS: `sudo sumo-deploy status | rollback | backup`, and logs with `sudo docker compose --project-directory /opt/servo-sumo logs -f`. Changes to `deploy/vps` need the copy and `bootstrap.sh` from step 4 again.

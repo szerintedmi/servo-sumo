@@ -7,6 +7,8 @@ import type { RobotRecord } from './types.ts';
 const FORMAT = 'servo-sumo-robot';
 export const NAME_MAX = 24;
 export const cleanName = (s: string) => s.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, NAME_MAX).trim();
+/** A name as it appears in file names, and as agents may write it. */
+export const slug = (s: string) => s.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
 
 export function exportRobot(r: RobotRecord): string {
   return JSON.stringify({ format: FORMAT, version: 1, name: r.name, design: r.design, brain: r.brain });

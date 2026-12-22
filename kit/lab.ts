@@ -8,11 +8,13 @@ import { type Design, designStats, validateDesign } from '../src/core/design.ts'
 import { HOUSE } from '../src/core/house.ts';
 import { type Fighter, Match } from '../src/core/match.ts';
 import { robotXml } from '../src/core/mjcf.ts';
+import { lessonPlan, type Plan, teach } from '../src/core/lessons.ts';
 import { loadPhysics } from '../src/core/physics.ts';
-import { adaptBrain, type Brain, type Net, NET_LIMITS, newBrain, paramCount, STANDARD_NET } from '../src/core/policy.ts';
+import { adaptBrain, type Brain, type Net, newBrain, paramCount, STANDARD_NET } from '../src/core/policy.ts';
 import { RULES } from '../src/core/rules.ts';
-import { AUTO_BASICS, type Drill, DRILL_ES, type EsOptions, Trainer } from '../src/core/training.ts';
-import { cleanName, exportRobot, importRobot, netProblem, refitBrain } from '../src/store/transfer.ts';
+import type { Drill, EsOptions } from '../src/core/training.ts';
+import { assemble } from '../src/store/build.ts';
+import { cleanName, exportRobot, importRobot, slug } from '../src/store/transfer.ts';
 import type { RobotRecord } from '../src/store/types.ts';
 import type { WorkerPool } from '../src/workers/protocol.ts';
 import { Problem } from './commands.ts';
@@ -22,7 +24,7 @@ import { Online } from './online.ts';
 export interface Robot { name: string; design: Design; brain: Brain | null }
 /** A robot in the garage. Its id stays through training, rebuilding and renaming, and the ranking knows the robot by it. */
 export interface Own extends Robot { id: string }
-export const slug = (s: string) => s.normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
+export { slug };
 const state = (r: Robot) => JSON.stringify([r.design, r.brain]);
 const motors = (d: Design) => robotXml(d, 'a').motors;
 const fitted = (r: Robot): Fighter => ({ design: r.design, brain: r.brain ? adaptBrain(r.brain, motors(r.design), 1) : newBrain(motors(r.design), 1) });
@@ -139,22 +141,9 @@ export class Lab {
     this.idle(name);
     if (a.design && a.like) throw new Problem('Give a design or "like", not both.');
     const old = existsSync(path) ? this.read(path) : null, from = a.like ? this.find(a.like) : old;
-    if (!a.design && !from) throw new Problem('A new robot needs a "design", or "like" to copy one.');
-    let design = from?.design as Design;
-    if (a.design) {
-      // The importer drops unknown fields and names what is wrong.
-      try { design = importRobot(JSON.stringify({ format: 'servo-sumo-robot', version: 1, name, design: a.design })).design; } catch (e) { throw new Problem((e as Error).message); }
-    }
-    let net: Net | undefined;
-    if (a.net) {
-      if (from?.brain && !a.fresh) throw new Problem('A trained brain can\'t change its network. Add "fresh": true to start over.');
-      net = { ...STANDARD_NET, ...a.net } as Net;
-      const bad = netProblem(net), n = bad ? 0 : paramCount(motors(design).length, net);
-      if (bad || n > NET_LIMITS.weights) throw new Problem(bad ?? `That network has ${n} weights, the limit is ${NET_LIMITS.weights}.`);
-    }
-    let brain: Brain;
-    try { brain = from?.brain && !a.fresh ? refitBrain(from.brain, design) : newBrain(motors(design), 1, true, net); } catch (e) { throw new Problem(`${(e as Error).message} Or add "fresh": true to start over with another network.`); }
-    const r: Own = { id: this.idAt(path) ?? randomUUID(), name, design, brain };
+    let made: ReturnType<typeof assemble>;
+    try { made = assemble(a, from); } catch (e) { throw new Problem((e as Error).message); }
+    const r: Own = { id: this.idAt(path) ?? randomUUID(), name, ...made };
     this.write(path, r);
     return { r, path };
   }
@@ -205,8 +194,6 @@ export class Lab {
         m.dispose();
       }
       per.push({ against: foe.id, ...n, how, seconds: +(time / fights).toFixed(1), you_lost_parts: broke[0], they_lost_parts: broke[1] });
-      // Lets an MCP client's other requests through.
-      await new Promise(ok => setImmediate(ok));
     }
     return { ...total, opponents: per };
   }
@@ -223,7 +210,7 @@ export class Lab {
       run.id = robot.id;
       const { design, brain } = await this.legal(robot), rounds = a.rounds ?? 100;
       const lesson = a.lesson ?? (robot.brain?.generations || robot.brain?.version ? 'spar' : 'auto');
-      const plan: [Drill, number][] = lesson === 'auto' ? [['move', AUTO_BASICS], ['push', AUTO_BASICS], ['spar', rounds]] : [[lesson, rounds]];
+      const plan = lessonPlan(lesson, rounds);
       const sparring = plan.some(p => p[0] === 'spar') ? (await this.opponents(a.against)).map(({ design, brain }) => ({ design, brain })) : [];
       const pool = this.pool = this.makePool(a.workers);
       Object.assign(run, { lesson, drill: plan[0][0], of: plan.reduce((s, p) => s + p[1], 0) });
@@ -247,33 +234,17 @@ export class Lab {
     run.robot = found[0];
     return state(this.mine(found[0]));
   }
-  private async drills(run: Run, robot: Own, brain: Brain, design: Design, plan: [Drill, number][], sparring: Fighter[], pool: WorkerPool, a: Partial<EsOptions>) {
-    const from = performance.now(), opt = Object.fromEntries((['pairs', 'episodes', 'sigma', 'lr'] as const).flatMap(k => (a[k] === undefined ? [] : [[k, a[k]]])));
-    let work = brain, t: Trainer | null = null, seen = state(robot);
-    const keep = () => { if (t?.generation) { work = t.result(); seen = this.checkpoint(run, robot.id, seen, work); } };
+  private async drills(run: Run, robot: Own, brain: Brain, design: Design, plan: Plan, sparring: Fighter[], pool: WorkerPool, a: Partial<EsOptions>) {
+    const from = performance.now(), options = Object.fromEntries((['pairs', 'episodes', 'sigma', 'lr'] as const).flatMap(k => (a[k] === undefined ? [] : [[k, a[k]]])));
+    let seen = state(robot);
     try {
-      for (const [drill, n] of plan) {
-        if (this.halt) break;
-        run.drill = drill; run.average = null;
-        await pool.setJob({ design, motorIds: work.motors, net: work.net, drill, sparring: drill === 'spar' ? sparring : [] });
-        t = new Trainer(pool, work, Math.floor(Math.random() * 2 ** 31), { ...DRILL_ES[drill], ...opt });
-        while (!this.halt && t.generation < n) {
-          const p = await t.step();
-          run.round++; run.score = +p.score.toFixed(2); run.average = +(run.average === null ? p.score : .85 * run.average + .15 * p.score).toFixed(2);
-          run.seconds = Math.round((performance.now() - from) / 1000);
-          if (p.generation % 10 === 0) keep();
-        }
-        keep(); t = null;
-      }
+      await teach(pool, { design, brain, plan, sparring, options }, {
+        stopped: () => this.halt,
+        lap: l => { Object.assign(run, l, { seconds: Math.round((performance.now() - from) / 1000) }); },
+        keep: b => { seen = this.checkpoint(run, robot.id, seen, b); },
+      });
       run.state = this.halt ? 'stopped' : 'finished';
-    } catch (e) {
-      let unsaved: Error | null = null;
-      try { keep(); } catch (k) { unsaved = k as Error; }
-      // Being stopped makes an error of its own, which is no news. Otherwise the first one says more.
-      const error = this.halt ? unsaved : e as Error;
-      run.state = error ? 'failed' : 'stopped';
-      if (error) run.error = error.message;
-    } finally { pool.dispose(); this.pool = null; }
+    } catch (e) { run.state = 'failed'; run.error = (e as Error).message; } finally { pool.dispose(); this.pool = null; }
   }
   async training(wait = 0) {
     if (!this.run) return { state: 'none', note: 'Nothing has been trained since this program started.' };

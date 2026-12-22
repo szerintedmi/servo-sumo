@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 
@@ -189,7 +190,8 @@ test('connect an agent, which then plays under the same name', async ({ page, co
   await page.getByRole('button', { name: 'Connect an agent' }).click();
   await page.getByRole('button', { name: 'Copy' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('register without a name or key');
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(new URL('/mcp', page.url()).href);
+  await page.screenshot({ path: 'test-results/connect-agent.png' });
   await page.getByRole('button', { name: 'Make a key' }).click();
   await page.getByRole('textbox', { name: 'Player name' }).fill('Mika');
   await page.getByRole('button', { name: 'Continue' }).click();
@@ -202,4 +204,44 @@ test('connect an agent, which then plays under the same name', async ({ page, co
   expect((await me.json()).player.name).toBe('Mika');
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(page.getByRole('button', { name: 'Account: Mika' })).toBeVisible();
+});
+
+test('an agent connects with the address alone, and this page trains for it', async ({ page, request, baseURL }) => {
+  const redirect = `${baseURL}/healthz`, verifier = 'v'.repeat(50), challenge = createHash('sha256').update(verifier).digest('base64url');
+  const { client_id } = await (await request.post('/oauth/register', { data: { client_name: 'Claude', redirect_uris: [redirect] } })).json();
+  await page.goto(`/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id, redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256', state: 'a/b' })}`);
+  await expect(page.getByRole('heading', { name: 'Connect Claude?' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/connect-app.png' });
+  await page.getByRole('button', { name: 'Allow' }).click();
+  await page.getByRole('textbox', { name: 'Player name' }).fill('Mika');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.waitForURL(/healthz\?code=/);
+  const back = new URL(page.url()).searchParams;
+  expect(back.get('state')).toBe('a/b');
+  const { access_token } = await (await request.post('/oauth/token', { form: { grant_type: 'authorization_code', client_id, code: back.get('code')!, redirect_uri: redirect, code_verifier: verifier } })).json();
+  const tool = async (name: string, args: object = {}) => JSON.parse((await (await request.post('/mcp', { headers: { authorization: `Bearer ${access_token}` }, data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })).json()).result.content[0].text);
+
+  await tool('build', { name: 'Iron Ann', like: 'zippy' });
+  const before = (await tool('robot', { name: 'Iron Ann' })).rounds_trained, small = { pairs: 2, episodes: 1 };
+  const { open } = await tool('train', { name: 'Iron Ann', lesson: 'move', rounds: 2000, ...small });
+  await page.goto(open);
+  await expect(page.getByText('Training Iron Ann')).toBeVisible();
+  await expect.poll(async () => (await tool('training')).saved_rounds).toBeGreaterThan(4);
+  await page.screenshot({ path: 'test-results/run.png' });
+  await page.getByRole('button', { name: 'Pause' }).click();
+  await expect.poll(async () => (await tool('training')).state).toBe('waiting for a computer');
+  await page.getByRole('button', { name: 'Go on training' }).click();
+  await expect.poll(async () => (await tool('training')).state).toBe('running');
+  await tool('stop');
+  await expect(page.getByText('The training of Iron Ann was stopped.')).toBeVisible();
+  // The open page takes the next one by itself.
+  expect((await tool('train', { name: 'Iron Ann', lesson: 'move', rounds: 3, ...small })).open).toBeUndefined();
+  await expect(page.getByText('Iron Ann has finished training.')).toBeVisible();
+  expect(await tool('training')).toMatchObject({ state: 'finished', round: 3, saved_rounds: 3 });
+  expect((await tool('robot', { name: 'Iron Ann' })).rounds_trained).toBeGreaterThan(before + 7);
+
+  await page.goto('/#/account');
+  await page.getByRole('button', { name: 'Disconnect Claude' }).click();
+  await expect(page.getByText('Claude is disconnected.')).toBeVisible();
+  expect((await request.post('/mcp', { headers: { authorization: `Bearer ${access_token}` }, data: {} })).status()).toBe(401);
 });

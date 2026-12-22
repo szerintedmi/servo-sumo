@@ -8,6 +8,7 @@ import { BASE_OBS, NET_LIMITS, paramCount } from '../src/core/policy.ts';
 import { RULES } from '../src/core/rules.ts';
 import { exportRobot } from '../src/store/transfer.ts';
 import type { RobotRecord } from '../src/store/types.ts';
+import { TOOLS } from './agent.ts';
 import { LIMITS } from './limits.ts';
 
 const at = (path: string) => new URL(`../${path}`, import.meta.url), read = (path: string) => readFileSync(at(path), 'utf8');
@@ -28,18 +29,20 @@ export class AgentKit {
       const r = await Bun.build({ entrypoints: [at('kit/main.ts').pathname], target: 'node', format: 'esm', external: ['@mujoco/mujoco'], define });
       const code = await r.outputs[0].text(), mujoco = JSON.parse(read('node_modules/@mujoco/mujoco/package.json')).version as string;
       const id = createHash('sha256').update(code).digest('hex').slice(0, 12);
-      const about = { name: 'servo-sumo', version: `1.0.0-k${id}`, type: 'module', description: 'Build, train and fight Servo Sumo robots from the command line or over MCP.', homepage: `${this.origin}/agents.md`, bin: { 'servo-sumo': 'sumo.mjs' }, engines: { node: '>=22' }, dependencies: { '@mujoco/mujoco': mujoco } };
+      const about = { name: 'servo-sumo', version: `1.0.0-k${id}`, type: 'module', description: 'Build, train and fight Servo Sumo robots from the command line.', homepage: `${this.origin}/agents.md`, bin: { 'servo-sumo': 'sumo.mjs' }, engines: { node: '>=22' }, dependencies: { '@mujoco/mujoco': mujoco } };
       const files = { 'package/package.json': JSON.stringify(about, null, 2), 'package/sumo.mjs': code.startsWith('#!') ? code : `#!/usr/bin/env node\n${code}` };
       return { bytes: await new Bun.Archive(files, { compress: 'gzip' }).bytes(), name: `servo-sumo-${id}.tgz` };
     })());
   }
+  /** Where to get the package. */
+  async address() { return `${this.origin}/kit/${(await this.build()).name}`; }
   async tarball() { return (await this.build()).bytes; }
   example(name: string): string | null {
     return /^[\w-]+\.py$/.test(name) && existsSync(at(`kit/examples/${name}`)) ? read(`kit/examples/${name}`) : null;
   }
   guide(): Promise<string> {
     return (this.page ??= (async () => {
-      const kit = `${this.origin}/kit/${(await this.build()).name}`, table = (head: string[], rows: (string | number)[][]) => [head, head.map(() => '---'), ...rows].map(r => `| ${r.join(' | ')} |`).join('\n');
+      const kit = await this.address(), table = (head: string[], rows: (string | number)[][]) => [head, head.map(() => '---'), ...rows].map(r => `| ${r.join(' | ')} |`).join('\n');
       const zippy = HOUSE.find(h => h.id === 'zippy')!, robot = exportRobot({ name: 'My robot', design: zippy.design, brain: null } as RobotRecord), motors = robotXml(zippy.design, 'a').motors.map(m => m.id);
       const fill: Record<string, string> = {
         origin: this.origin, kit, game: this.game, robot, motors: JSON.stringify(motors), weights: String(paramCount(motors.length)), weights_max: String(NET_LIMITS.weights), base: String(BASE_OBS), base_next: String(BASE_OBS + 1),
@@ -49,6 +52,7 @@ export class AgentKit {
         })),
         house: HOUSE.map(h => `\`${h.id}\` (${h.blurb.replace(/\.$/, '')})`).join(', '),
         commands: COMMANDS.map(c => `### ${c.name}\n\n${c.about}\n${Object.entries(c.args).map(([k, a]) => `- \`${k}\` (${a.type}${c.needs?.includes(k) ? ', required' : ''}): ${a.description}`).map(l => `\n${l}`).join('')}`).join('\n\n'),
+        tools: TOOLS.map(t => `- \`${t.name}\`: ${t.about}`).join('\n'),
         examples: readdirSync(at('kit/examples')).filter(f => f.endsWith('.py')).map(f => `curl -O ${this.origin}/kit/${f}`).join('\n'),
       };
       for (const [k, v] of Object.entries({ ...RULES, ...LIMITS, ...NET_LIMITS })) fill[k] ??= String(v);

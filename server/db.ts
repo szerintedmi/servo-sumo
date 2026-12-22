@@ -50,6 +50,22 @@ CREATE UNIQUE INDEX robots_source ON robots(player_id, source);
 `, `
 -- 1: the key of a player's agent, sent as a bearer token. 0: a browser's cookie.
 ALTER TABLE sessions ADD COLUMN agent INTEGER NOT NULL DEFAULT 0;
+`, `
+-- Apps that may act for a player at /mcp. Tokens are kept as hashes. previous: the refresh token before this one.
+CREATE TABLE apps (
+  id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE, client TEXT NOT NULL, name TEXT NOT NULL, host TEXT NOT NULL,
+  access TEXT NOT NULL UNIQUE, access_until INTEGER NOT NULL, refresh TEXT NOT NULL UNIQUE, previous TEXT, created_at INTEGER NOT NULL, refreshed_at INTEGER NOT NULL) STRICT;
+CREATE INDEX apps_player ON apps(player_id);
+CREATE INDEX apps_previous ON apps(previous);
+-- Robots that a player's agent builds. id is the robot's source in the ranking.
+CREATE TABLE garage (
+  player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE, id TEXT NOT NULL, name TEXT NOT NULL, design TEXT NOT NULL, brain TEXT NOT NULL, created_at INTEGER NOT NULL,
+  PRIMARY KEY (player_id, id)) STRICT;
+-- The training a player's agent asked for last. Their own computer does it. token: lets a computer do it, and nothing else. saved: rounds that are in the garage.
+CREATE TABLE trainings (
+  player_id TEXT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE, token TEXT NOT NULL UNIQUE, seen_at INTEGER NOT NULL, id TEXT NOT NULL, robot TEXT NOT NULL, course TEXT NOT NULL, lesson TEXT NOT NULL,
+  "of" INTEGER NOT NULL, round INTEGER NOT NULL DEFAULT 0, saved INTEGER NOT NULL DEFAULT 0, drill TEXT NOT NULL, score REAL, average REAL, seconds INTEGER NOT NULL DEFAULT 0,
+  state TEXT NOT NULL, error TEXT, runner TEXT, beat_at INTEGER NOT NULL) STRICT;
 `];
 
 export function openDb(path: string): Database {

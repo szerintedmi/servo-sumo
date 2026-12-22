@@ -1,7 +1,6 @@
-import type { Outcome } from '../src/core/arena.ts';
 import type { Design } from '../src/core/design.ts';
 import type { Fighter } from '../src/core/match.ts';
-import type { Job, Reply } from './fight-worker.ts';
+import type { Bout, Job, Reply } from './fight-worker.ts';
 
 export class Busy extends Error {}
 
@@ -12,17 +11,17 @@ export class Physics {
   private waiting = 0;
   constructor(private limit = 50, private timeout = 15_000) {}
 
-  fight(fighters: [Fighter, Fighter], seed: number) { return this.run({ kind: 'fight', fighters, seed }) as Promise<Outcome>; }
+  fight(fighters: [Fighter, Fighter], seed: number) { return this.run({ kind: 'fight', fighters, seed }) as Promise<Bout>; }
   weigh(design: Design) { return this.run({ kind: 'weigh', design }) as Promise<number>; }
 
-  private run(job: Job): Promise<Outcome | number> {
+  private run(job: Job): Promise<Bout | number> {
     if (this.waiting >= this.limit) return Promise.reject(new Busy('The ring is very busy. Try again in a moment.'));
     this.waiting++;
     const p = this.tail.then(() => this.one(job)).finally(() => { this.waiting--; });
     this.tail = p.catch(() => {});
     return p;
   }
-  private one(job: Job): Promise<Outcome | number> {
+  private one(job: Job): Promise<Bout | number> {
     const w = (this.worker ??= new Worker(new URL('./fight-worker.ts', import.meta.url).href));
     return new Promise((ok, fail) => {
       const kill = (why: string) => { clearTimeout(timer); w.terminate(); this.worker = null; fail(new Error(why)); };

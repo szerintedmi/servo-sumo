@@ -2,13 +2,18 @@ import type { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
 import { join, normalize } from 'node:path';
 import { cleanName } from '../src/store/transfer.ts';
+import { Problem } from '../kit/commands.ts';
+import { Agent } from './agent.ts';
+import { Apps, OAuthError } from './apps.ts';
+import { Garage } from './garage.ts';
 import { AgentKit } from './kit.ts';
+import { answer } from './mcp.ts';
 import { begin, finish, isProvider, type Keys, type ProviderId } from './oauth.ts';
-import { Busy } from './physics.ts';
+import { Busy, type Physics } from './physics.ts';
 import { Players, SESSION_DAYS } from './players.ts';
 import { type Ranked, Refused } from './ranked.ts';
 
-export interface AppOptions { db: Database; ranked: Ranked; /** The site's address, such as https://sumo.example.com. */ origin: string; keys: Partial<Record<ProviderId, Keys>>; /** The built page. */ dist?: string; fetch?: typeof fetch }
+export interface AppOptions { db: Database; ranked: Ranked; physics: Pick<Physics, 'fight' | 'weigh'>; /** The site's address, such as https://sumo.example.com. */ origin: string; keys: Partial<Record<ProviderId, Keys>>; /** The built page. */ dist?: string; fetch?: typeof fetch }
 const BODY_MAX = 250_000, GUESTS_PER_HOUR = 20;
 
 const json = (v: unknown, status = 200, headers: HeadersInit = {}) => Response.json(v, { status, headers: { 'cache-control': 'no-store', ...headers } });
@@ -19,8 +24,11 @@ const SECURITY = {
   'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', 'strict-transport-security': 'max-age=31536000',
 };
 
-export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get = fetch }: AppOptions) {
-  const players = new Players(db), kit = new AgentKit(origin, ranked.game), secure = origin.startsWith('https:');
+const bearer = (req: Request) => req.headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
+
+export function createApp({ db, ranked, physics, origin, keys, dist = 'dist', fetch: get = fetch }: AppOptions) {
+  const players = new Players(db), kit = new AgentKit(origin, ranked.game), apps = new Apps(db, origin), garage = new Garage(db, ranked.game), secure = origin.startsWith('https:');
+  const services = { garage, ranked, physics, origin, guide: () => kit.guide(), kit: () => kit.address() };
   // __Host- keeps other subdomains from planting a cookie here. Browsers accept it over https only.
   const SID = secure ? '__Host-sid' : 'sid', TRIP = secure ? '__Host-trip' : 'trip';
   const cookie = (name: string, v: string, age: number) => `${name}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`;
@@ -50,8 +58,9 @@ export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get 
 
   async function api(req: Request, path: string[]): Promise<Response> {
     const write = req.method !== 'GET' && req.method !== 'HEAD';
+    if (path[0] === 'work') return work(req, path[1]);
     // Agents send a key instead of a cookie. No other site can make a browser do that, so they need no origin.
-    const key = req.headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1], agent = key !== undefined;
+    const key = bearer(req), agent = key !== undefined;
     if (path.length === 1 && req.method === 'POST' && path[0] === 'agents') {
       const n = name((await body(req)).name);
       guestLimit(req);
@@ -68,7 +77,7 @@ export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get 
     if (write && !agent && req.headers.get('origin') !== origin) throw new Refused(403, 'This request came from another site. Agents need the header "Authorization: Bearer <key>".');
     const sid = agent ? undefined : cookies(req).get(SID) ?? undefined, me = players.who(agent ? key : sid, agent), route = `${req.method} ${path[0] ?? ''}`, [, id, act] = path;
     if (agent && !me) throw new Refused(401, 'This key is not valid. It may have been replaced by a newer one.');
-    if (agent && write && ['me', 'key', 'connect', 'guest', 'logout'].includes(path[0])) throw new Refused(403, 'An agent key can manage robots, not the account.');
+    if (agent && write && ['me', 'key', 'connect', 'guest', 'logout', 'authorize', 'apps'].includes(path[0])) throw new Refused(403, 'An agent key can manage robots, not the account.');
     const need = () => { if (!me) throw new Refused(401, 'You are not signed in.'); return me.id; };
     // Tabs share the cookie, so a page can show one player while another is signed in. It says whom it means.
     // A key belongs to one player, so agents needn't.
@@ -93,6 +102,14 @@ export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get 
         if (typeof challenge !== 'string' || !/^[\w-]{43}$/.test(challenge)) throw new Refused(400, 'The request is not readable.');
         return json({ code: players.allow(p, challenge) }, 201);
       }
+      // The site's own page asks the player whether an app may connect. It passes on what the app sent.
+      case 'GET authorize': return json(apps.ask(new URL(req.url).search));
+      case 'POST authorize': {
+        const { query, allow } = await body(req);
+        if (typeof query !== 'string') throw new Refused(400, 'The request is not readable.');
+        return json({ to: apps.answer(query, allow === true ? same() : null) }, 201);
+      }
+      case 'GET apps': return json(agent ? [] : apps.list(need()));
       case 'POST logout': if (sid) players.signOut(sid); return json({}, 200, { 'set-cookie': cookie(SID, '', 0) });
       case 'GET board': return json(ranked.board(me?.id ?? null));
       case 'GET robots': return json(me ? ranked.mine(me.id) : []);
@@ -100,6 +117,7 @@ export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get 
     }
     if (path.length === 2) switch (route) {
       case 'GET robots': { const f = ranked.fighter(id); if (!f) throw new Refused(404, 'This robot is no longer on the leaderboard.'); return json(f); }
+      case 'DELETE apps': apps.remove(same(), id); return json({});
       case 'DELETE robots': ranked.retire(need(), id); return json({});
       case 'GET fights': { const r = ranked.replay(id); if (!r) throw new Refused(404, 'There is no such fight.'); return json(r); }
     }
@@ -111,6 +129,44 @@ export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get 
       return json(await ranked.fight(p, id, JSON.stringify((await body(req)).robot)), 201);
     }
     throw new Refused(404, 'There is nothing here.');
+  }
+
+  /** For the player's computer, which trains what their agent asked for. Its code opens nothing else. */
+  async function work(req: Request, id?: string): Promise<Response> {
+    const token = bearer(req), player = token ? garage.worker(token) : null;
+    if (req.method !== 'POST') throw new Refused(404, 'There is nothing here.');
+    if (!player) throw new Refused(401, 'This training link has expired. Ask your agent for a new one.');
+    const v = await body(req), { runner } = v;
+    if (typeof runner !== 'string' || !runner || runner.length > 64) throw new Refused(400, 'The request is not readable.');
+    if (id) return json(garage.report(player, id, v));
+    // Held until there is something to do, for at most as long as proxies like.
+    for (let i = 0; ; i++) {
+      const c = garage.claim(player, runner);
+      if (c.job || v.wait !== true || i >= 25 || req.signal.aborted) return json(c);
+      await new Promise(ok => setTimeout(ok, 1000));
+    }
+  }
+
+  /** /mcp, for agents that connect with nothing but this address. */
+  async function mcp(req: Request): Promise<Response> {
+    // Browsers name the page that asks. No other site has business here.
+    const from = req.headers.get('origin'), key = bearer(req), me = key ? apps.who(key) ?? players.who(key, true) : null;
+    if (from && from !== origin) throw new Refused(403, 'This request came from another site.');
+    if (!me) return json({ error: 'Connect to Servo Sumo first.' }, 401, { 'www-authenticate': `Bearer ${key ? 'error="invalid_token", ' : ''}resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"` });
+    if (req.method !== 'POST') return json({ error: 'Use POST.' }, 405, { allow: 'POST' });
+    const text = await req.text();
+    if (text.length > BODY_MAX) throw new Refused(413, 'That is too much data.');
+    return answer(new Agent(services, me), req.headers, text);
+  }
+  async function oauth(req: Request, step: string): Promise<Response> {
+    // Asked in the browser. The page shows who is asking, and the player decides.
+    if (req.method === 'GET' && step === 'authorize') return new Response(null, { status: 302, headers: { location: `${origin}/#/connect/app/${encodeURIComponent(new URL(req.url).search.slice(1))}`, 'cache-control': 'no-store' } });
+    if (req.method !== 'POST' || !['register', 'token'].includes(step)) throw new Refused(404, 'There is nothing here.');
+    try {
+      if (step === 'register') return json(apps.register(await body(req)), 201);
+      const text = await req.text();
+      return json(apps.token(new URLSearchParams(text.length > 10_000 ? '' : text)), 200, { pragma: 'no-cache' });
+    } catch (e) { if (e instanceof OAuthError) return json({ error: e.code, error_description: e.message }, 400); throw e; }
   }
 
   /** /auth/google sends the browser away; /auth/google/callback is where it returns. */
@@ -158,10 +214,14 @@ export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get 
       }
       // The kit knows this server, which may not be where the page is: `bun run dev` has its own.
       if (top === 'connect' && /^[\w-]+(\/[\w-]+){0,2}$/.test(rest.join('/'))) return new Response(null, { status: 302, headers: { location: `${origin}/#/connect/${rest.join('/')}`, 'cache-control': 'no-store' } });
+      if (path === '/mcp') return await mcp(req);
+      if (top === 'oauth' && rest.length === 1) return await oauth(req, rest[0]);
+      if (top === '.well-known') { const about = apps.about(path); if (about) return json(about); }
       if (top === 'auth') return await auth(req, rest);
       return await page(path);
     } catch (e) {
       if (e instanceof Refused) return json({ error: e.message }, e.status);
+      if (e instanceof Problem) return json({ error: e.message }, 400);
       if (e instanceof Busy) return json({ error: e.message }, 503, { 'retry-after': '5' });
       console.error(req.method, path, e);
       return json({ error: 'Something went wrong on the server.' }, 500);

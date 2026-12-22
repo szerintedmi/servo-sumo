@@ -83,7 +83,7 @@ export class Garage {
     this.db.query("UPDATE trainings SET state = 'running', runner = ?, beat_at = ?, round = saved WHERE player_id = ?").run(runner, now, player);
     return { job: { id: r.id, robot: robot.name, of: r.of, done: r.saved, design: robot.design, brain: robot.brain, ...JSON.parse(r.course) as Course }, game: this.game };
   }
-  /** News from whoever does the training. `go` is false if it should stop: the agent stopped it, or another computer took over. */
+  /** News from whoever does the training. `go` is false if it was refused and should stop: the agent stopped it, or another computer took over. */
   report(player: string, id: string, v: Record<string, unknown>): { go: boolean } {
     const r = this.row(player);
     if (!r || r.id !== id || r.state !== 'running' || r.runner !== v.runner) return { go: false };
@@ -99,6 +99,6 @@ export class Garage {
     }
     this.db.query('UPDATE trainings SET round = ?, saved = ?, drill = ?, score = ?, average = ?, seconds = ?, state = ?, error = ?, beat_at = ? WHERE player_id = ?')
       .run(state === 'queued' ? saved : round, saved, ['move', 'push', 'spar'].includes(v.drill as string) ? v.drill as string : r.drill, num(v.score) ?? r.score, num(v.average) ?? r.average, whole(v.seconds, 1e9) ?? r.seconds, state, state === 'failed' ? String(v.error ?? '').slice(0, 200) : null, Date.now(), player);
-    return { go: state === 'running' };
+    return { go: true };
   }
 }

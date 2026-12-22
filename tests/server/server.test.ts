@@ -426,6 +426,17 @@ describe('agents', () => {
       for (let i = 0; i < 2; i++) expect((await sumo('retire', own.ranked_id)).out).toEqual({ retired: own.ranked_id });
       expect(await (await app(new Request(`${ORIGIN}/api/robots/${own.ranked_id}`))).status).toBe(404);
       expect((await sumo('build')).code).toBe(1);
+      // Training that an agent asked for at /mcp, done by this command. The agent's key works there too.
+      const { key } = Object.values(JSON.parse(readFileSync(`${dir}/home/account.json`, 'utf8')))[0] as { key: string };
+      const tool = async (name: string, args: object) => JSON.parse((await call('POST', '/mcp', key, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })).body.result.content[0].text);
+      await tool('build', { name: 'Far Bot', like: one.id });
+      const had = (await tool('robot', { name: 'Far Bot' })).rounds_trained, { or_run } = await tool('train', { name: 'Far Bot', rounds: 2, pairs: 2, episodes: 1, against: [one.id] });
+      expect((await app(new Request(or_run.split(' ')[2]))).status).toBe(200);
+      expect((await sumo('work', or_run.split(' ').at(-1))).out).toEqual({ robot: 'Far Bot', state: 'finished' });
+      expect(await tool('training', {})).toMatchObject({ state: 'finished', round: 2, saved_rounds: 2 });
+      expect((await tool('robot', { name: 'Far Bot' })).rounds_trained).toBe(had + 2);
+      expect((await sumo('work', 'wrong')).err).toMatch(/expired/);
+      expect((await sumo('mcp')).err).toMatch(/\/mcp/);
     } finally { server.stop(true); rmSync(dir, { recursive: true, force: true }); }
   }, 60_000);
 });

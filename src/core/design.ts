@@ -90,8 +90,14 @@ export function designStats(d: Design): { cost: number; motors: number; parts: n
 const PLACE: Record<SlotName, string> = { front: 'front', back: 'back', top: 'top', fl: 'front left', fr: 'front right', bl: 'back left', br: 'back right', left: 'left', right: 'right' };
 const partName = (d: Design, path: string) => PARTS[getNode(d, path)!.type].label + (path ? ` (${path.split('.').map(s => PLACE[s as SlotName]).join(', ')})` : '');
 
-/** Human-readable reasons a design is illegal; empty means legal. Mass is checked by `robotMass` once physics is loaded. */
-export function validateDesign(d: Design, rules: Rules = RULES): string[] {
+/** Whether a path leads to a slot that exists on the part there. The slot itself may be empty. */
+export function hasSlot(d: Design, path: string): boolean {
+  const keys = path.split('.'), slot = keys.pop() as SlotName, parent = getNode(d, keys.join('.'));
+  return !!parent && PARTS[parent.type].slots.includes(slot);
+}
+
+/** What makes a design unreadable for this version of the game, such as parts it doesn't know. Nothing may be built from it then. */
+export function structureErrors(d: Design): string[] {
   const errs: string[] = [];
   const check = (n: PartNode, slot: SlotName | null, depth: number) => {
     // hasOwn: imported JSON may name inherited properties such as "constructor".
@@ -106,6 +112,12 @@ export function validateDesign(d: Design, rules: Rules = RULES): string[] {
     }
   };
   check(d?.root, null, 0);
+  return errs;
+}
+
+/** Human-readable reasons a design is illegal; empty means legal. Mass is checked by `robotMass` once physics is loaded. */
+export function validateDesign(d: Design, rules: Rules = RULES): string[] {
+  const errs = structureErrors(d);
   if (errs.length) return errs;
   const s = designStats(d);
   if (s.cost > rules.budget) errs.push(`Costs ${s.cost} points, the budget is ${rules.budget}.`);

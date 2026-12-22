@@ -30,8 +30,8 @@ export interface BoutOptions {
   names: [string, string];
   ids: [string, string];
   designs: [Design, Design];
-  /** Elo before the fight. */
-  elos: [number, number];
+  /** Elo before the fight, unless it is a friendly. */
+  elos?: [number, number];
   replay: boolean;
   /** What the result panel offers besides the outcome. */
   panel(again: HTMLButtonElement): (Node | null)[];
@@ -137,7 +137,7 @@ export function showBout(o: BoutOptions): { el: HTMLElement; focus(): void; disp
   const sound = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: soundOn(), onchange: (e: Event) => setSound((e.target as HTMLInputElement).checked) }), 'Sound');
   const camera = segmented('Camera', [{ value: 'ring', label: 'Ring' }, { value: 'follow', label: 'Follow' }, { value: 'top', label: 'Top' }], view, setView, 'inline');
 
-  const upset = result.winner !== null && o.elos[1 - result.winner] - o.elos[result.winner] >= UPSET;
+  const upset = result.winner !== null && !!o.elos && o.elos[1 - result.winner] - o.elos[result.winner] >= UPSET;
   let quiet = false, gap = 0, closing = 0, rest = 0;
   /** The sound of robots running into each other. */
   function listen() {

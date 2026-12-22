@@ -8,8 +8,9 @@ import { loadPhysics } from '../../src/core/physics.ts';
 import { createApp } from '../../server/app.ts';
 import { openDb } from '../../server/db.ts';
 import { gameVersion } from '../../server/game-version.ts';
-import { Physics } from '../../server/physics.ts';
-import { LIMITS, Ranked } from '../../server/ranked.ts';
+import { Busy, Physics } from '../../server/physics.ts';
+import { LIMITS } from '../../server/limits.ts';
+import { Ranked } from '../../server/ranked.ts';
 
 const ORIGIN = 'https://sumo.test', house = JSON.parse(readFileSync('public/house-brains.json', 'utf8')).robots;
 const trained = HOUSE.filter(h => house[h.id]?.brain), [one] = trained;
@@ -43,6 +44,10 @@ class Visitor {
 const guest = async (name = 'Ann') => { const v = new Visitor(); await v.json('POST', '/api/guest', { name }); return v; };
 /** Lets the next fight start without waiting out the gap. */
 const rest = () => db.run('UPDATE fights SET at = at - 60000');
+/** A ranked fight for a garage robot, after a pause. */
+const fight = async (v: Visitor, source = 'r1', robot: unknown = file()) => { rest(); return v.json('POST', `/api/robots/${source}/fight`, { robot }); };
+const mine = async (v: Visitor) => (await v.json('GET', '/api/robots')).body as any[];
+const active = async (v: Visitor) => (await mine(v)).filter(r => r.active).map(r => r.name);
 
 beforeEach(async () => {
   db = openDb(':memory:'); result = { winner: 0, reason: 'ring-out', time: 5 }; people = { gh1: 101 };
@@ -64,24 +69,49 @@ describe('players', () => {
   });
   test('sign-in keeps a guest\'s robots and brings them to another device', async () => {
     const a = await guest();
-    await a.json('POST', '/api/robots', { robot: file() });
+    await fight(a);
     expect(await a.signIn('google', 'p1')).toBe('/#/account/done');
     expect((await a.json('GET', '/api/me')).body.player).toMatchObject({ name: 'Ann', linked: ['google'] });
     const b = await guest('Phone');
-    await b.json('POST', '/api/robots', { robot: file('Second') });
+    await fight(b, 'r2', file('Second'));
     await b.signIn('google', 'p1');
-    expect((await b.json('GET', '/api/robots')).body.map((r: any) => r.name)).toEqual(['Bot', 'Second']);
-  });
-  test('GitHub links to the same account, but never swallows a claimed one', async () => {
-    const a = await guest();
-    await a.signIn('google', 'p1'); await a.signIn('github', 'gh1');
-    expect((await a.json('GET', '/api/me')).body.player.linked).toEqual(['github', 'google']);
-    const b = await guest('Bob');
-    await b.json('POST', '/api/robots', { robot: file('Bobs') });
-    await b.signIn('google', 'p2'); await b.signIn('github', 'gh1');
     expect((await b.json('GET', '/api/me')).body.player.name).toBe('Ann');
-    expect((await b.json('GET', '/api/robots')).body).toEqual([]);
-    expect(db.query("SELECT count(*) AS n FROM players WHERE name = 'Bob'").get()).toEqual({ n: 1 });
+    expect(await active(b)).toEqual(['Bot', 'Second']);
+  });
+  test('a new account has no name until its owner chooses one', async () => {
+    const v = new Visitor();
+    expect(await v.signIn('google', 'p1')).toBe('/#/account/new');
+    expect((await v.json('GET', '/api/me')).body.player.name).toBe('');
+    expect((await fight(v)).status).toBe(409);
+    expect((await v.json('PATCH', '/api/me', { name: 'Kei' })).body.player).toMatchObject({ name: 'Kei', linked: ['google'] });
+    expect((await fight(v)).status).toBe(201);
+    expect(await v.signIn('google', 'p1')).toBe('/#/account/done');
+  });
+  test('a second provider is another account, and never swallows a claimed one', async () => {
+    const v = await guest('Bob');
+    await fight(v);
+    await v.signIn('google', 'p1');
+    expect(await v.signIn('github', 'gh1')).toBe('/#/account/new');
+    expect((await v.json('GET', '/api/me')).body.player).toMatchObject({ name: '', linked: ['github'] });
+    expect(await mine(v)).toEqual([]);
+    await v.signIn('google', 'p1');
+    expect((await v.json('GET', '/api/me')).body.player.name).toBe('Bob');
+    expect(await active(v)).toEqual(['Bot']);
+  });
+  test('a merge keeps to the robot limit and keeps the rest as inactive', async () => {
+    const a = await guest();
+    await a.signIn('google', 'p1');
+    for (let i = 0; i < LIMITS.robots - 1; i++) await fight(a, `a${i}`, file(`A${i}`));
+    const b = await guest('Phone');
+    result = { winner: 1, reason: 'ring-out', time: 5 }; await fight(b, 'b0', file('Weak'));
+    result = { winner: 0, reason: 'ring-out', time: 5 }; await fight(b, 'b1', file('Strong')); await fight(b, 'a0', file('Again'));
+    await b.signIn('google', 'p1');
+    expect(await active(b)).toEqual(['A0', 'A1', 'A2', 'A3', 'Strong']);
+    expect((await mine(b)).filter(r => !r.active).map(r => r.name).sort()).toEqual(['Again', 'Weak']);
+    // The same garage robot goes on with the entry that is on the leaderboard.
+    expect((await fight(b, 'a0', file('A0'))).status).toBe(201);
+    expect((await fight(b, 'b0', file('Weak'))).status).toBe(409);
+    expect(await active(b)).toHaveLength(LIMITS.robots);
   });
   test('a forged or failed sign-in changes nothing', async () => {
     const v = await guest();
@@ -91,63 +121,82 @@ describe('players', () => {
     expect(await v.signIn('github', 'nobody')).toBe('/#/account/failed');
     expect(db.query('SELECT count(*) AS n FROM identities').get()).toEqual({ n: 0 });
   });
-  test('deleting an account removes its robots but not the results', async () => {
-    const v = await guest(), { body } = await v.json('POST', '/api/robots', { robot: file() });
-    await v.json('POST', `/api/robots/${body.id}/fight`);
+  test('deleting an account removes its robots but not the results, which then offer no replay', async () => {
+    const v = await guest(), { id } = (await fight(v)).body.match;
+    expect((await v.json('GET', '/api/fights')).body).toMatchObject([{ id, replayable: true }]);
     await v.json('DELETE', '/api/me');
     expect((await v.json('GET', '/api/me')).body.player).toBeNull();
     expect(db.query('SELECT count(*) AS n FROM robots WHERE player_id IS NOT NULL').get()).toEqual({ n: 0 });
-    expect((await v.json('GET', '/api/fights')).body).toHaveLength(1);
+    expect((await v.json('GET', '/api/fights')).body).toMatchObject([{ id, replayable: false }]);
+    expect((await v.json('GET', `/api/fights/${id}`)).body).toMatchObject({ data: null, match: { replayable: false } });
   });
 });
 
 describe('robots', () => {
   test('refuses what could not fight', async () => {
-    const v = await guest(), put = (robot: unknown) => v.json('POST', '/api/robots', { robot });
+    const v = await guest(), put = (robot: unknown) => fight(v, 'r1', robot);
     expect((await put({ ...file(), brain: null })).status).toBe(400);
     expect((await put({ ...file(), brain: { ...file().brain, theta: [1] } })).status).toBe(400);
     expect((await put('nonsense')).status).toBe(400);
     expect((await put({ ...file(), design: { root: { type: 'core', size: 'l', slots: Object.fromEntries(['fl', 'fr', 'bl', 'br', 'front', 'back', 'left', 'right', 'top'].map(s => [s, { type: 'spinner', size: 'l' }])) } }, brain: null })).status).toBe(400);
-    expect((await new Visitor().json('POST', '/api/robots', { robot: file() })).status).toBe(401);
+    expect((await fight(new Visitor())).status).toBe(401);
+    expect(await mine(v)).toEqual([]);
   });
-  test('an update keeps the rating and the old version; only the owner can do it', async () => {
-    const v = await guest(), { body } = await v.json('POST', '/api/robots', { robot: file() });
-    await v.json('POST', `/api/robots/${body.id}/fight`);
-    const up = await v.json('PUT', `/api/robots/${body.id}`, { robot: file('Better') });
-    expect(up.body).toMatchObject({ id: body.id, name: 'Better', matches: 1, wins: 1 });
-    expect(db.query('SELECT count(*) AS n FROM versions WHERE robot_id = ?').get(body.id)).toEqual({ n: 2 });
-    const other = await guest('Eve');
-    expect((await other.json('PUT', `/api/robots/${body.id}`, { robot: file() })).status).toBe(404);
-    expect((await other.json('DELETE', `/api/robots/${body.id}`)).status).toBe(404);
-    expect((await other.json('POST', `/api/robots/${body.id}/fight`)).status).toBe(404);
+  test('each fight brings the latest build, keeps the rating and the old version', async () => {
+    const v = await guest();
+    await fight(v); await fight(v);
+    const versions = () => (db.query('SELECT count(*) AS n FROM versions v JOIN robots r ON r.id = v.robot_id WHERE r.source = ?').get('r1') as { n: number }).n;
+    expect(versions()).toBe(1);
+    const brain = file().brain;
+    await fight(v, 'r1', { ...file('Better'), brain: { ...brain, theta: brain.theta.map((x: number) => x + .01) } });
+    expect(versions()).toBe(2);
+    expect(await mine(v)).toMatchObject([{ name: 'Better', source: 'r1', matches: 3, wins: 3 }]);
   });
-  test('the number of robots is capped, also for requests at the same moment', async () => {
-    const v = await guest(), all = await Promise.all(Array.from({ length: LIMITS.robots + 3 }, () => v.json('POST', '/api/robots', { robot: file() })));
-    expect(all.filter(r => r.status === 201)).toHaveLength(LIMITS.robots);
+  test('a robot id from someone else\'s garage is just another robot', async () => {
+    const v = await guest(), other = await guest('Eve');
+    await fight(v); await fight(other, 'r1', file('Eves'));
+    const [a] = await mine(v), [b] = await mine(other);
+    expect(a.id).not.toBe(b.id);
+    expect((await other.json('DELETE', `/api/robots/${a.id}`)).status).toBe(404);
+    expect((await other.json('GET', '/api/board')).body.find((r: any) => r.id === a.id)).toMatchObject({ owner: 'other', source: null, player: 'Ann' });
+  });
+  test('the number on the leaderboard is capped; one taken off keeps its rating and can return', async () => {
+    const v = await guest();
+    for (let i = 0; i < LIMITS.robots; i++) expect((await fight(v, `r${i}`)).status).toBe(201);
+    expect((await fight(v, 'extra')).status).toBe(409);
+    const [first] = await mine(v);
+    await v.json('DELETE', `/api/robots/${first.id}`);
+    expect((await v.json('GET', `/api/robots/${first.id}`)).status).toBe(404);
+    expect((await fight(v, 'extra')).status).toBe(201);
+    expect((await fight(v, 'r0')).status).toBe(409);
+    await v.json('DELETE', `/api/robots/${(await mine(v))[0].id}`);
+    expect((await fight(v, 'r0')).body.match.sides[0]).toMatchObject({ id: first.id, eloBefore: first.elo });
+  });
+  test('a ranked robot can be fetched for a friendly fight', async () => {
+    expect((await new Visitor().json('GET', `/api/robots/${one.id}`)).body.design).toEqual(one.design);
   });
 });
 
 describe('ranked fights', () => {
   test('move both ratings together and never meet your own robot', async () => {
-    const v = await guest(), { body } = await v.json('POST', '/api/robots', { robot: file() });
-    await v.json('POST', '/api/robots', { robot: file('Twin') });
+    const v = await guest();
+    await fight(v, 'r2', file('Twin'));
     for (let i = 0; i < 12; i++) {
-      const f = (await v.json('POST', `/api/robots/${body.id}/fight`)).body, [a, b] = f.match.sides;
+      const f = (await fight(v)).body, [a, b] = f.match.sides;
       expect(b.name).not.toBe('Twin');
       expect(a.eloAfter).toBeGreaterThan(a.eloBefore); expect(b.eloAfter).toBeLessThan(b.eloBefore);
       expect(f.data.fighters).toHaveLength(2);
-      rest();
     }
-    expect((await v.json('GET', '/api/board')).body.find((r: any) => r.id === body.id)).toMatchObject({ owner: 'me', wins: 12, matches: 12 });
+    expect((await v.json('GET', '/api/board')).body.find((r: any) => r.source === 'r1')).toMatchObject({ owner: 'me', wins: 12, matches: 12, form: Array(8).fill('win') });
   });
   test('a glitch changes no rating', async () => {
     result = { winner: null, reason: 'glitch', time: 1 };
-    const v = await guest(), { body } = await v.json('POST', '/api/robots', { robot: file() });
-    await v.json('POST', `/api/robots/${body.id}/fight`);
-    expect((await v.json('GET', '/api/robots')).body[0]).toMatchObject({ elo: 1000, matches: 0 });
+    const v = await guest();
+    await fight(v);
+    expect((await mine(v))[0]).toMatchObject({ elo: 1000, matches: 0 });
   });
   test('fights are paced and capped per day', async () => {
-    const v = await guest(), { body } = await v.json('POST', '/api/robots', { robot: file() }), go = () => v.json('POST', `/api/robots/${body.id}/fight`);
+    const v = await guest(), go = () => v.json('POST', '/api/robots/r1/fight', { robot: file() });
     expect((await Promise.all([go(), go()])).map(r => r.status).sort()).toEqual([201, 429]);
     expect((await go()).status).toBe(429);
     rest(); expect((await go()).status).toBe(201);
@@ -156,16 +205,26 @@ describe('ranked fights', () => {
     expect((await go()).body.error).toMatch(/in a day/);
   });
   test('after a physics change robots are checked again and old replays are retired', async () => {
-    const v = await guest(), { body } = await v.json('POST', '/api/robots', { robot: file() });
-    const fight = (await v.json('POST', `/api/robots/${body.id}/fight`)).body.match.id;
+    const v = await guest(), { match: { id: fought, sides: [{ id }] } } = (await fight(v)).body;
     let kg = 3;
     const next = new Ranked(db, { weigh: async () => kg, fight: async () => result }, 'game-2');
     await next.open(house);
-    expect(next.replay(fight)).toMatchObject({ data: null, match: { replayable: false } });
-    expect(next.board(null).some(r => (r as any).id === body.id)).toBe(true);
+    expect(next.replay(fought)).toMatchObject({ data: null, match: { replayable: false } });
+    expect(next.board(null).some(r => (r as any).id === id)).toBe(true);
     kg = 9;
     await new Ranked(db, { weigh: async () => kg, fight: async () => result }, 'game-3').open(house);
-    expect(next.board(null).some(r => (r as any).id === body.id)).toBe(false);
+    expect(next.board(null).some(r => (r as any).id === id)).toBe(false);
+    // It gives up its place, so others can take it.
+    expect(await mine(v)).toMatchObject([{ active: false }]);
+    db.run('UPDATE robots SET ready = 1 WHERE player_id IS NULL');
+    for (let i = 0; i < LIMITS.robots; i++) expect((await fight(v, `new${i}`)).status).toBe(201);
+  });
+  test('a busy server says so, and an account deleted during the check is not an error', async () => {
+    const v = await guest(), weigh = (fn: () => Promise<number>) => { ranked['physics'] = { weigh: fn, fight: async () => result }; };
+    weigh(async () => { throw new Busy('busy'); });
+    expect((await fight(v)).status).toBe(503);
+    weigh(async () => { await v.json('DELETE', '/api/me'); return 3; });
+    expect((await fight(v)).status).toBe(401);
   });
 });
 
@@ -176,8 +235,7 @@ describe('with real physics', () => {
     ranked = new Ranked(db, real, gameVersion());
     await ranked.open(house);
     const p = db.query("INSERT INTO players VALUES ('p', 'P', 0) RETURNING id").get() as { id: string };
-    const r = await ranked.enter(p.id, JSON.stringify(file())) as unknown as { id: string };
-    f = await ranked.fight(p.id, r.id);
+    f = await ranked.fight(p.id, 'r1', JSON.stringify(file()));
     const m = new Match(await loadPhysics(), f.data.fighters[0], f.data.fighters[1], f.match.seed, f.data.rules), o = m.run();
     m.dispose();
     expect(o).toEqual({ winner: f.match.winner, reason: f.match.reason, time: f.match.time });

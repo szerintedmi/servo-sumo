@@ -1,4 +1,4 @@
-import { type Design, type PartNode, PARTS, type PartType, type Size, type SlotName, validateDesign } from '../core/design.ts';
+import { type Design, designStats, type PartNode, PARTS, type PartType, type Size, type SlotName, validateDesign } from '../core/design.ts';
 import { robotXml } from '../core/mjcf.ts';
 import { type Brain, paramCount } from '../core/policy.ts';
 import { RULES } from '../core/rules.ts';
@@ -53,7 +53,8 @@ export function importRobot(text: string): { name: string; design: Design; brain
   const design: Design = { root: cleanPart(v.design.root) };
   const errs = validateDesign(design, { ...RULES, budget: Infinity, maxMotors: 40, maxParts: 40 });
   // A robot without motors or with clashing parts is an unfinished design, which the garage can hold.
-  const bad = errs.filter(e => !/fit together/.test(e) && (robotXml(design, 'a').motors.length > 0 || !/motor/.test(e)));
+  // Counted from the parts: building the robot would fit its parts together, which a design refused for its size must not reach.
+  const { motors: count } = designStats(design), bad = errs.filter(e => !/fit together/.test(e) && (count > 0 || !/motor/.test(e)));
   if (bad.length) throw new Error(bad[0]);
   let brain: Brain | null = null;
   if (v.brain != null) {

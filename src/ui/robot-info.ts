@@ -1,12 +1,12 @@
 import { Arena } from '../core/arena.ts';
-import { type Design, type PartNode, PARTS, type PartType, type Size, type SlotName, validateDesign } from '../core/design.ts';
+import { type Design, type PartNode, PARTS, type PartType, type Size, type SlotName, structureErrors, validateDesign } from '../core/design.ts';
 import { HOUSE } from '../core/house.ts';
 import type { Fighter } from '../core/match.ts';
 import { robotXml } from '../core/mjcf.ts';
 import type { Mujoco } from '../core/physics.ts';
 import { adaptBrain, type Brain, newBrain } from '../core/policy.ts';
 import { RULES } from '../core/rules.ts';
-import type { MatchRecord, RobotRecord } from '../store/index.ts';
+import type { MatchRecord, MatchSide, RobotRecord } from '../store/index.ts';
 
 export const SIZE_NAME: Record<Size, string> = { s: 'Small', m: 'Medium', l: 'Large' };
 const SLOT: Record<SlotName, string> = { front: 'Front', back: 'Back', top: 'Top', fl: 'Front left', fr: 'Front right', bl: 'Back left', br: 'Back right', left: 'Left', right: 'Right' };
@@ -46,6 +46,9 @@ export const kg = (m: number) => `${m.toFixed(2)} kg`;
 export function massProblem(m: number): string | null { return m > RULES.maxMass ? `Weighs ${kg(m)}, the limit is ${kg(RULES.maxMass)}.` : null; }
 /** Every reason a robot may not fight or train. Empty means it's legal. */
 export function problems(mj: Mujoco, d: Design): string[] {
+  // Weighing builds the robot, which only works with parts this version knows.
+  const unknown = structureErrors(d);
+  if (unknown.length) return unknown;
   const errs = validateDesign(d), heavy = massProblem(massOf(mj, d));
   return heavy ? [...errs, heavy] : errs;
 }
@@ -56,6 +59,7 @@ export const fighter = (r: Pick<RobotRecord, 'design' | 'brain'>): Fighter => ({
 
 export const elo = (n: number) => String(Math.round(n));
 export const record = (r: { wins: number; losses: number; draws: number }) => `${r.wins} won, ${r.losses} lost, ${r.draws} drawn`;
+export const eloChange = (s: MatchSide) => { const d = Math.round(s.eloAfter) - Math.round(s.eloBefore); return `${d >= 0 ? '+' : '−'}${Math.abs(d)}`; };
 export const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0] >>> 1;
 
 export function resultText(m: Pick<MatchRecord, 'winner' | 'reason' | 'time'>, names: [string, string]): string {

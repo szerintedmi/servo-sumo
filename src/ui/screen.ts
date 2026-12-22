@@ -2,7 +2,7 @@
 export interface Screen {
   el: HTMLElement;
   title: string;
-  nav?: 'garage' | 'arena' | 'leaderboard' | 'online';
+  nav?: 'garage' | 'arena' | 'leaderboard';
   dispose?(): void;
   /** Unsaved work: resolves false to stay on this page. */
   canLeave?(): Promise<boolean>;

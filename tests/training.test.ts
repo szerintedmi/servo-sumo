@@ -87,3 +87,15 @@ describe('Evaluator', () => {
     ev.dispose();
   });
 });
+
+describe('ties', () => {
+  const brain = { motors: [], theta: Array<number>(100).fill(0), version: 0, generations: 0 };
+  const run = async (scores: (n: number) => number[]) => { const t = new Trainer({ setJob: async () => {}, score: async (_t, _s, c) => scores(c.length) }, brain, 1); await t.step(); return t; };
+
+  it('learns nothing when every candidate scores the same', async () => {
+    expect(Array.from((await run(n => Array(n).fill(5))).theta)).toEqual(brain.theta);
+  });
+  it('still follows a candidate that does better', async () => {
+    expect(Array.from((await run(n => Array.from({ length: n }, (_, i) => +(i === 0)))).theta)).not.toEqual(brain.theta);
+  });
+});

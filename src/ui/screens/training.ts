@@ -10,11 +10,11 @@ import type { WorkerPool } from '../../workers/protocol.ts';
 import { type RobotRecord, store } from '../../store/index.ts';
 import { ScoreChart } from '../chart.ts';
 import { ask, fill, h, message, segmented, toast } from '../dom.ts';
-import { elo, fighter, fittedBrain, newSeed, PAINT, paintOf, paintPair, problems, untrainedNote } from '../robot-info.ts';
+import { fighter, fittedBrain, newSeed, PAINT, paintOf, paintPair, problems, untrainedNote } from '../robot-info.ts';
 import type { Screen } from '../screen.ts';
 import { type Snapshot, Snapshots } from '../timeline.ts';
 import { Dohyo, disposeTree, RobotMeshes, Stage } from '../stage.ts';
-import { missing, robotHeader } from '../widgets.ts';
+import { missing, robotHeader, unusable } from '../widgets.ts';
 
 type Lesson = Drill | 'auto';
 type Effort = 'quiet' | 'normal' | 'full';
@@ -38,6 +38,7 @@ function pickBrain(t: Trainer, smooth: number): Brain {
 export async function trainingScreen([id]: string[]): Promise<Screen> {
   const [mj, all] = await Promise.all([loadPhysics(), store.robots()]), found = all.find(r => r.id === id);
   if (!found || found.owner !== 'me') throw missing();
+  if (found.unusable) throw unusable();
   let robot = found;
   const bad = problems(mj, robot.design), others = all.filter(r => r.id !== robot.id && !problems(mj, r.design).length);
   const trainedHouse = others.filter(r => r.owner === 'house' && r.brain);
@@ -225,7 +226,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     const list = partnersOnOffer();
     const box = (r: RobotRecord) => h('label', { class: 'check' }, h('input', {
       type: 'checkbox', value: r.id, checked: partners.has(r.id), onchange: (e: Event) => { if ((e.target as HTMLInputElement).checked) partners.add(r.id); else partners.delete(r.id); partnersChanged(); },
-    }), h('span', {}, r.name, h('small', {}, r.id === PAST ? `${r.brain!.generations} rounds` : r.brain ? `Elo ${elo(r.elo)}` : 'untrained')));
+    }), h('span', {}, r.name, h('small', {}, r.brain ? `${r.brain.generations} rounds` : 'untrained')));
     const set = (label: string, on: boolean) => h('button', { type: 'button', class: 'btn small', 'aria-label': `${label} partners`, onclick: () => {
       for (const r of list) if (on) partners.add(r.id); else partners.delete(r.id);
       for (const i of partnerBox.querySelectorAll<HTMLInputElement>('input')) i.checked = on;

@@ -123,7 +123,11 @@ export class Trainer {
     const cands: Candidate[] = [...seeds.flatMap(s => [{ seed: s, sign: 1 }, { seed: s, sign: -1 }] as Candidate[]), { seed: null, sign: 1 }];
     const scores = await this.pool.score(this.theta, sigma, cands, eps), centre = scores.pop()!;
     const order = scores.map((_, i) => i).sort((a, b) => scores[a] - scores[b]), rank = new Float32Array(scores.length);
-    order.forEach((i, r) => { rank[i] = r / (scores.length - 1) - .5; });
+    // Equal scores share their average rank, or chance would decide which of them to follow.
+    for (let from = 0, to = 0; from < order.length; from = to) {
+      while (to < order.length && scores[order[to]] === scores[order[from]]) to++;
+      for (let r = from; r < to; r++) rank[order[r]] = (from + to - 1) / 2 / (scores.length - 1) - .5;
+    }
     const g = new Float32Array(n);
     seeds.forEach((s, p) => {
       const w = rank[2 * p] - rank[2 * p + 1], rng = new Rng(s);

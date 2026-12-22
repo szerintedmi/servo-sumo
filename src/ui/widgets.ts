@@ -1,5 +1,6 @@
 import type { RobotRecord } from '../store/index.ts';
 import { h } from './dom.ts';
+import type { OnlineRobot } from './online.ts';
 import { portrait } from './portrait.ts';
 import { elo, PAINT, paintOf, record } from './robot-info.ts';
 
@@ -11,15 +12,33 @@ export function picture(r: Pick<RobotRecord, 'id' | 'design'>, paint = PAINT[pai
   return img;
 }
 
+/** A button with a menu that opens under it. Choosing an item closes the menu. */
+export function popMenu(id: string, button: HTMLButtonElement, ...body: (Node | null)[]): HTMLElement {
+  const menu = h('div', { id, popover: 'auto', class: 'menu' }, body);
+  button.setAttribute('popovertarget', id);
+  menu.addEventListener('click', e => { if ((e.target as Element).closest('a, button')) menu.hidePopover(); });
+  menu.addEventListener('toggle', e => {
+    if ((e as ToggleEvent).newState !== 'open') return;
+    // Browsers without anchor positioning; the others have placed it already (see .menu in style.css).
+    if (!CSS.supports('position-area', 'block-end')) {
+      const b = button.getBoundingClientRect(), m = menu.getBoundingClientRect();
+      menu.style.left = `${Math.max(8, Math.min(innerWidth - m.width - 8, b.right - m.width))}px`;
+      menu.style.top = `${b.bottom + m.height + 8 > innerHeight ? b.top - m.height - 6 : b.bottom + 6}px`;
+    }
+    menu.querySelector<HTMLElement>('a, button')?.focus();
+  });
+  return menu;
+}
+
 /** A nobori: the tall flag that announces a wrestler. */
-export function banner(r: RobotRecord, opts: { paint?: string; level?: 'h2' | 'h3'; body?: (Node | null)[]; note?: string | null; rating?: boolean } = {}): HTMLElement {
+export function banner(r: RobotRecord, opts: { paint?: string; level?: 'h2' | 'h3'; body?: (Node | null)[]; note?: string | null; /** Its entry on the leaderboard, if it has one. */ rated?: OnlineRobot } = {}): HTMLElement {
   return h('article', { class: 'banner', style: `--paint:${opts.paint ?? PAINT[paintOf(r.id)]}`, 'data-robot': r.id },
     h('div', { class: 'cloth' },
       h(opts.level ?? 'h3', {}, r.name),
       h('div', { class: 'window' }, picture(r, opts.paint)),
-      opts.rating === false ? null : h('dl', { class: 'facts' },
-        h('div', {}, h('dt', {}, 'Elo'), h('dd', { class: 'elo' }, elo(r.elo))),
-        h('div', {}, h('dt', {}, 'Record'), h('dd', { title: record(r) }, `${r.wins}-${r.losses}-${r.draws}`)),
+      h('dl', { class: 'facts' },
+        h('div', {}, h('dt', {}, 'Elo'), h('dd', { class: 'elo' }, opts.rated ? elo(opts.rated.elo) : 'None yet')),
+        h('div', {}, h('dt', {}, 'Record'), h('dd', opts.rated ? { title: record(opts.rated) } : {}, opts.rated ? wld(opts.rated) : 'None yet')),
         h('div', {}, h('dt', {}, 'Training'), h('dd', {}, r.brain ? `${r.brain.generations} rounds` : 'None yet'))),
       opts.note ? h('p', { class: 'note' }, opts.note) : null,
       opts.body));
@@ -31,4 +50,6 @@ export function robotHeader(r: RobotRecord, tab: 'build' | 'train', extra?: Node
   return h('div', { class: 'robot-head', style: `--paint:${PAINT[paintOf(r.id)]}` },
     h('h1', {}, r.name), h('nav', { 'aria-label': `${r.name} pages` }, link('build', 'Build'), link('train', 'Train'), link('arena', 'Fight')), extra ?? null);
 }
+export const wld = (r: OnlineRobot) => `${r.wins}-${r.losses}-${r.draws}`;
+export const unusable = () => new Error('This robot was built with parts from an older version of the game. You can still export or delete it in the garage.');
 export const missing = () => new Error('This robot no longer exists. It may have been deleted.');

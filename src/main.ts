@@ -1,21 +1,32 @@
 import './ui/style.css';
-import { fill, h, message } from './ui/dom.ts';
+import { drawAccount, refreshAccount, returnTo } from './ui/account.ts';
+import { fill, h, message, toast } from './ui/dom.ts';
 import type { Mount, Screen } from './ui/screen.ts';
+import { accountScreen } from './ui/screens/account.ts';
 import { arenaScreen } from './ui/screens/arena.ts';
 import { garageScreen } from './ui/screens/garage.ts';
 import { leaderboardScreen } from './ui/screens/leaderboard.ts';
-import { accountScreen, onlineScreen } from './ui/screens/online.ts';
 import { replayScreen } from './ui/screens/replay.ts';
 import { trainingScreen } from './ui/screens/training.ts';
 import { workshopScreen } from './ui/screens/workshop.ts';
 
-const ROUTES: Record<string, Mount> = { garage: garageScreen, build: workshopScreen, train: trainingScreen, arena: arenaScreen, leaderboard: leaderboardScreen, replay: replayScreen, online: onlineScreen, account: accountScreen };
+const ROUTES: Record<string, Mount> = { garage: garageScreen, build: workshopScreen, train: trainingScreen, arena: arenaScreen, leaderboard: leaderboardScreen, replay: replayScreen, account: accountScreen };
 const main = document.getElementById('main')!;
 let current: Screen | null = null, shown = '', turn = 0, asking = false, first = true;
 
-async function route() {
+/** Where the browser lands after a sign-in. */
+function landed() {
+  const how = location.hash.match(/^#\/account\/(done|cancelled|failed)$/)?.[1];
+  if (!how) return;
+  history.replaceState(null, '', returnTo());
+  if (how === 'done') toast('You are signed in.');
+  else toast(how === 'cancelled' ? 'Sign-in was cancelled.' : 'Sign-in did not work. Try again.', true);
+}
+
+async function route(again = false) {
+  landed();
   const hash = location.hash || '#/garage';
-  if (hash === shown || asking) return;
+  if ((hash === shown && !again) || asking) return;
   if (current?.canLeave) {
     asking = true;
     const ok = await current.canLeave();
@@ -36,8 +47,6 @@ async function route() {
   }
   if (mine !== turn) { next.dispose?.(); return; }
   current = next;
-  // A screen may settle on another address, as the sign-in landing does.
-  shown = location.hash || shown;
   document.title = `${next.title} | Servo Sumo`;
   for (const a of document.querySelectorAll<HTMLAnchorElement>('[data-nav]')) {
     if (a.dataset.nav === next.nav) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -51,4 +60,8 @@ async function route() {
 addEventListener('hashchange', () => void route());
 addEventListener('beforeunload', e => { if (current?.dirty?.()) e.preventDefault(); });
 document.querySelector<HTMLAnchorElement>('.skip')!.addEventListener('click', e => { e.preventDefault(); main.focus(); });
+// Someone signed out: what the page shows may no longer be theirs. Unsaved work is, and it needs no account.
+addEventListener('account', () => { if (!current?.dirty?.()) void route(true); });
+addEventListener('signed-out', () => void refreshAccount());
 void route();
+void drawAccount();

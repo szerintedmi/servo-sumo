@@ -1,12 +1,12 @@
 import type { Design } from '../../core/design.ts';
 import { loadPhysics } from '../../core/physics.ts';
-import { START_ELO } from '../../core/elo.ts';
 import { type RobotRecord, store } from '../../store/index.ts';
 import { cleanName, exportRobot, importRobot, NAME_MAX } from '../../store/transfer.ts';
 import { ask, fill, h, message, toast } from '../dom.ts';
+import { online, type Standings, standings } from '../online.ts';
 import { problems, untrainedNote } from '../robot-info.ts';
 import { go, type Screen } from '../screen.ts';
-import { banner } from '../widgets.ts';
+import { banner, popMenu } from '../widgets.ts';
 
 const CORE_ONLY: Design = { root: { type: 'core', size: 'm' } };
 const nameField = (value: string) => h('label', { class: 'field' }, 'Name', h('input', { name: 'name', value, maxlength: NAME_MAX, required: true, autocomplete: 'off', autofocus: true }));
@@ -15,38 +15,34 @@ const needName = (f: HTMLFormElement) => (readName(f) ? null : 'Give the robot a
 
 export async function garageScreen(): Promise<Screen> {
   const mj = await loadPhysics();
-  let all: RobotRecord[] = [];
+  let all: RobotRecord[] = [], ranks: Standings | null = null;
   const mine = h('div', { class: 'banners' }), house = h('div', { class: 'banners' });
   const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, 'aria-label': 'Robot file', onchange: () => void load() });
 
   async function refresh() {
-    all = await store.robots();
+    [all, ranks] = await Promise.all([store.robots(), standings()]);
     const own = all.filter(r => r.owner === 'me');
     fill(mine, own.length ? own.map(ownCard) : h('div', { class: 'empty' },
       h('h3', {}, 'No robots yet'), h('p', {}, 'Copy a house robot to start fighting right away, or build your own from a bare core.'),
       h('button', { type: 'button', class: 'btn main', onclick: () => void create() }, 'Build your first robot')));
     fill(house, all.filter(r => r.owner === 'house').map(r => banner(r, {
-      body: [h('p', { class: 'blurb' }, r.blurb), h('div', { class: 'row' },
+      rated: ranks?.of(r), body: [h('p', { class: 'blurb' }, r.blurb), h('div', { class: 'row' },
         h('button', { type: 'button', class: 'btn', onclick: () => void create(r.id), 'aria-label': `Copy ${r.name}` }, 'Copy'),
         h('a', { class: 'btn', href: `#/arena//${r.id}`, 'aria-label': `Challenge ${r.name}` }, 'Challenge'))],
     })));
   }
 
   function ownCard(r: RobotRecord): HTMLElement {
-    const bad = problems(mj, r.design), id = `more-${r.id}`;
-    const item = (label: string, fn: () => unknown, cls = '') => h('button', { type: 'button', class: cls, onclick: () => { menu.hidePopover(); void fn(); } }, label);
-    const menu = h('div', { id, popover: 'auto', class: 'menu' }, item('Rename', () => rename(r)), item('Duplicate', () => duplicate(r)), item('Export', () => save(r)), item('Delete', () => remove(r), 'danger'));
-    const more = h('button', { type: 'button', class: 'btn', popovertarget: id, 'aria-label': `More for ${r.name}` }, 'More');
-    menu.addEventListener('toggle', e => {
-      if ((e as ToggleEvent).newState !== 'open') return;
-      const b = more.getBoundingClientRect(), m = menu.getBoundingClientRect();
-      menu.style.left = `${Math.max(8, Math.min(innerWidth - m.width - 8, b.right - m.width))}px`;
-      menu.style.top = `${b.bottom + m.height + 8 > innerHeight ? b.top - m.height - 6 : b.bottom + 6}px`;
-      menu.querySelector('button')?.focus();
+    const item = (label: string, fn: () => unknown, cls = '') => h('button', { type: 'button', class: cls, onclick: () => void fn() }, label);
+    if (r.unusable) return banner(r, {
+      note: 'Its parts are from an older version of the game, so it can no longer be used.',
+      body: [h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', 'aria-label': `Export ${r.name}`, onclick: () => save(r) }, 'Export'), h('button', { type: 'button', class: 'btn', 'aria-label': `Delete ${r.name}`, onclick: () => void remove(r) }, 'Delete'))],
     });
+    const bad = problems(mj, r.design), more = h('button', { type: 'button', class: 'btn', 'aria-label': `More for ${r.name}` }, 'More');
+    const menu = popMenu(`more-${r.id}`, more, item('Rename', () => rename(r)), item('Duplicate', () => duplicate(r)), item('Export', () => save(r)), item('Delete', () => remove(r), 'danger'));
     const link = (page: string, label: string, cls = '') => h('a', { class: `btn ${cls}`, href: `#/${page}/${r.id}`, 'aria-label': `${label} ${r.name}` }, label);
     return banner(r, {
-      note: bad.length ? `Can't fight yet: ${bad[0]}` : untrainedNote(r),
+      rated: ranks?.of(r), note: bad.length ? `Can't fight yet: ${bad[0]}` : untrainedNote(r),
       body: [h('div', { class: 'row' }, link('build', 'Build', bad.length ? 'main' : ''), link('train', 'Train', !bad.length && !r.brain ? 'main' : ''), link('arena', 'Fight', !bad.length && r.brain ? 'main' : ''), more), menu],
     });
   }
@@ -75,7 +71,7 @@ export async function garageScreen(): Promise<Screen> {
   async function duplicate(r: RobotRecord) {
     const copy = await store.create({ name: `${cleanName(r.name).slice(0, NAME_MAX - 5)} copy`, design: r.design, brain: r.brain });
     await refresh();
-    toast(`${copy.name} is in your garage, starting at Elo ${START_ELO}.`);
+    toast(`${copy.name} is in your garage. It starts with a fresh rating.`);
   }
   function save(r: RobotRecord) {
     const url = URL.createObjectURL(new Blob([exportRobot(r)], { type: 'application/json' }));
@@ -83,9 +79,12 @@ export async function garageScreen(): Promise<Screen> {
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
   async function remove(r: RobotRecord) {
-    const v = await ask(`Delete ${r.name}?`, h('p', {}, 'Its design, training and Elo will be gone. Export it first if you may want it back.'), [{ value: '', label: 'Keep it' }, { value: 'ok', label: 'Delete', kind: 'danger' }]);
+    const v = await ask(`Delete ${r.name}?`, h('p', {}, 'Its design and training will be gone, and it leaves the leaderboard. Export it first if you may want it back.'), [{ value: '', label: 'Keep it' }, { value: 'ok', label: 'Delete', kind: 'danger' }]);
     if (v !== 'ok') return;
     await store.remove(r.id);
+    const now = ranks ?? await standings(), rated = now?.of(r);
+    if (!now) toast(`The leaderboard cannot be reached. If ${r.name} is on it, take it off in your account settings.`, true);
+    if (rated?.active) await online.retire(rated.id).catch(e => toast(`${r.name} is still on the leaderboard. ${message(e)}`, true));
     await refresh();
     toast(`Deleted ${r.name}.`);
   }

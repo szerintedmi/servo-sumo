@@ -42,6 +42,14 @@ main:focus { outline: none; }
 .top nav a:hover { padding-bottom: 1.05rem; }
 .top nav a[aria-current] { background: var(--red); padding-bottom: 1.25rem; }
 
+#account { display: flex; align-items: center; min-height: 3.6rem; }
+.me { display: flex; align-items: center; gap: .5rem; padding: .3rem .7rem .3rem .3rem; border: 2px solid var(--ink); border-radius: 2rem; background: var(--paper); font-weight: 700; cursor: pointer; }
+.me:hover, .me:has(+ :popover-open) { background: var(--sky); }
+.avatar { display: grid; place-content: center; width: 1.9rem; height: 1.9rem; border-radius: 50%; background: var(--red); color: #fff; }
+.my-name { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btn.provider { gap: .7rem; min-height: 2.9rem; background: #fff; }
+.provider svg { width: 1.25rem; flex: none; }
+
 .page { padding: 1.25rem clamp(.75rem, 3vw, 2.5rem) 4rem; max-width: 100rem; margin: auto; }
 .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; margin-bottom: 1.25rem; }
 .page-head.second { justify-content: flex-start; align-items: baseline; margin-top: 3rem; }
@@ -81,8 +89,12 @@ main:focus { outline: none; }
 .empty ul { list-style: disc; padding-left: 1.2rem; }
 
 .menu { position: fixed; inset: auto; margin: 0; padding: .3rem; border: 2px solid var(--ink); border-radius: 5px; background: var(--paper); color: var(--ink); min-width: 9rem; }
-.menu button { display: block; width: 100%; padding: .5rem .8rem; border: 0; background: none; text-align: left; font-weight: 700; cursor: pointer; border-radius: 3px; }
-.menu button:hover, .menu button:focus-visible { background: var(--sky); outline-color: var(--ink); outline-offset: -2px; }
+/* The button that opens it is its anchor. */
+@supports (position-area: block-end) { .menu { margin-block: 6px; position-area: block-end span-inline-start; position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline; } }
+.menu :is(button, a) { display: block; color: inherit; text-decoration: none; width: 100%; padding: .5rem .8rem; border: 0; background: none; text-align: left; font-weight: 700; cursor: pointer; border-radius: 3px; }
+.menu :is(button, a):is(:hover, :focus-visible) { background: var(--sky); outline-color: var(--ink); outline-offset: -2px; }
+.menu-head { display: grid; padding: .4rem .8rem .5rem; margin-bottom: .3rem; border-bottom: 2px solid var(--sky); max-width: 16rem; overflow-wrap: anywhere; }
+.menu-head small { color: var(--soft); }
 .menu .danger { color: var(--red); }
 
 dialog { width: min(28rem, calc(100vw - 2rem)); padding: 1.5rem; border: 3px solid var(--ink); border-radius: 6px; background: var(--paper); color: var(--ink); }
@@ -244,11 +256,21 @@ input.time:disabled { opacity: .4; cursor: not-allowed; }
 .elo-change small { font: 700 1rem Maru, sans-serif; }
 .controls { justify-content: center; gap: .75rem 2rem; margin-top: 1rem; }
 
+/* Account */
+.account { display: grid; gap: 1rem; max-width: 44rem; }
+.account section { display: grid; justify-items: start; gap: .75rem; padding-top: 1.5rem; margin-top: .5rem; border-top: 2px solid var(--sky); }
+.name-form { display: grid; justify-items: start; gap: .75rem; width: min(22rem, 100%); }
+.name-form .field { width: 100%; }
+.account section > div, .my-robots { width: 100%; }
+.my-robots li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem 1rem; padding: .4rem 0; border-bottom: 2px solid var(--sky); }
+.my-robots .who { font-weight: 700; }
+.unknown { display: grid; justify-items: center; gap: .6rem; padding: 2.5rem 1.5rem; text-align: center; background: var(--paper); border: 2px dashed var(--line); }
+
 /* Leaderboard */
 .scroll { overflow-x: auto; margin-bottom: 2.5rem; }
 .ranks { width: 100%; border-collapse: collapse; min-width: 38rem; }
 .ranks th, .ranks td { padding: .3rem .9rem; text-align: left; border-bottom: 2px solid var(--sky); font-variant-numeric: tabular-nums; }
-.ranks thead th { border-color: var(--ink); }
+.ranks thead :is(th, td) { border-color: var(--ink); }
 .ranks .rank, .ranks .elo { font: 400 1.25rem/1 var(--display); }
 .ranks .mine { background: #fff3cf; }
 .who { display: flex; align-items: center; gap: .8rem; }
@@ -279,8 +301,9 @@ input.time:disabled { opacity: .4; cursor: not-allowed; }
 }
 @media (max-width: 40rem) {
   .top { flex-wrap: wrap; gap: 0; }
-  .mark { width: 100%; padding: .6rem 0; }
-  .top nav { width: 100%; }
+  .mark { padding: .6rem 0; }
+  #account { min-height: 3rem; }
+  .top nav { width: 100%; order: 1; }
   .top nav a { flex: 1; text-align: center; padding-inline: .4rem; }
   .bench { grid-template-columns: minmax(0, 1fr); }
   .bench .list { order: 1; }

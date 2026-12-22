@@ -12,7 +12,7 @@ export class Match {
   readonly policies: [Policy, Policy];
   constructor(mj: Mujoco, a: Fighter, b: Fighter, seed: number, rules: Rules = RULES) {
     this.arena = new Arena(mj, a.design, { kind: 'robot', design: b.design }, rules);
-    const p = (f: Fighter, i: 0 | 1) => new Policy(this.arena.motors[i].length, adaptBrain(f.brain, this.arena.motors[i], 1).theta);
+    const p = (f: Fighter, i: 0 | 1) => new Policy(this.arena.motors[i].length, adaptBrain(f.brain, this.arena.motors[i], 1).theta, f.brain.net);
     this.policies = [p(a, 0), p(b, 1)];
     this.reset(seed);
   }

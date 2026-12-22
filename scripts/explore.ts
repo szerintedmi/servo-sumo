@@ -14,7 +14,7 @@ import { loadPhysics } from '../src/core/physics.ts';
 import { type Brain, newBrain } from '../src/core/policy.ts';
 import { Rng } from '../src/core/rng.ts';
 import { type Drill, Trainer } from '../src/core/training.ts';
-import { nodePool } from './node-pool.ts';
+import { nodePool } from '../src/workers/node-pool.ts';
 import { args, brainFor, load, rulesFrom } from './lib.ts';
 
 const a = args(), SIZES: Size[] = ['s', 'm', 'l'], TYPES = Object.keys(PARTS).filter(t => t !== 'core') as PartType[];

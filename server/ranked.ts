@@ -178,7 +178,10 @@ export class Ranked {
       sides: [{ id: f.a_robot, name: f.a_name, eloBefore: f.a_before, eloAfter: f.a_after }, { id: f.b_robot, name: f.b_name, eloBefore: f.b_before, eloAfter: f.b_after }],
     };
   }
-  recent() { return (this.db.query(`${Ranked.FIGHT} ORDER BY f.at DESC LIMIT 25`).all() as FightRow[]).map(f => this.result(f)); }
+  /** The latest fights: everyone's, or those of one robot. */
+  recent(robot: string | null = null) {
+    return (this.db.query(`${Ranked.FIGHT} WHERE ?1 IS NULL OR f.a_robot = ?1 OR f.b_robot = ?1 ORDER BY f.at DESC LIMIT 25`).all(robot) as FightRow[]).map(f => this.result(f));
+  }
   /** A fight with what the browser needs to show it. `data` is null once it can't be shown any more. */
   replay(id: string) {
     const f = this.db.query(`${Ranked.FIGHT} WHERE f.id = ?`).get(id) as FightRow | null;

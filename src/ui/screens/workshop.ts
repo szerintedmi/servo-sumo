@@ -3,9 +3,10 @@ import { Arena } from '../../core/arena.ts';
 import { type Design, designStats, getNode, hasSlot, mirrorPath, type PartNode, PARTS, type PartType, setNode, type Size, type SlotName, validateDesign } from '../../core/design.ts';
 import { slotPose } from '../../core/fit.ts';
 import { loadPhysics } from '../../core/physics.ts';
-import { adaptBrain, type Brain } from '../../core/policy.ts';
+import type { Brain } from '../../core/policy.ts';
 import { RULES } from '../../core/rules.ts';
 import { store } from '../../store/index.ts';
+import { refitBrain } from '../../store/transfer.ts';
 import { ask, fill, h, message, segmented, toast } from '../dom.ts';
 import { heading } from '../portrait.ts';
 import { massProblem, motorsOf, PAINT, paintOf, SIZE_NAME, slotName, toughness, untrainedNote } from '../robot-info.ts';
@@ -193,7 +194,7 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
       const now = await store.robot(saved.id);
       if (!now) throw missing();
       const note = now.brain && brainNote(now.brain);
-      saved = await store.update(saved.id, { design, brain: now.brain && adaptBrain(now.brain, motorsOf(design), 1) });
+      saved = await store.update(saved.id, { design, brain: now.brain && refitBrain(now.brain, design) });
       history = [];
       toast(`Saved ${saved.name}.${note ? ` ${note}` : ''}`);
     } catch (e) { toast(`Could not save. ${message(e)}`, true); }

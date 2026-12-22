@@ -1,9 +1,9 @@
 import { CylinderGeometry, Mesh, MeshStandardMaterial } from 'three';
 import { Arena } from '../../core/arena.ts';
 import { loadPhysics } from '../../core/physics.ts';
-import { type Brain, Policy } from '../../core/policy.ts';
+import { Policy } from '../../core/policy.ts';
 import { CONTROL_DT, RULES } from '../../core/rules.ts';
-import { type Drill, type EsOptions, Trainer } from '../../core/training.ts';
+import { AUTO_BASICS, type Drill, DRILL_ES, Trainer } from '../../core/training.ts';
 import { browserPool } from '../../workers/browser-pool.ts';
 import { Rng } from '../../core/rng.ts';
 import type { WorkerPool } from '../../workers/protocol.ts';
@@ -18,9 +18,6 @@ import { missing, robotHeader, unusable } from '../widgets.ts';
 
 type Lesson = Drill | 'auto';
 type Effort = 'quiet' | 'normal' | 'full';
-/** Auto spends this many rounds on each basic before it starts sparring. */
-const AUTO_BASICS = 40;
-const OPTIONS: Record<Drill, Partial<EsOptions>> = { move: {}, push: {}, spar: { episodes: 5, lr: .025 } };
 const DRILL: Record<Drill, { name: string; doing: string }> = {
   move: { name: 'Move', doing: 'chasing the mark' }, push: { name: 'Push', doing: 'pushing a crate' }, spar: { name: 'Spar', doing: 'sparring' },
 };
@@ -29,11 +26,6 @@ const WORKERS: Record<Effort, number> = { quiet: Math.min(2, spare), normal: Mat
 const EFFORT_KEY = 'servo-sumo-effort', VIEW_KEY = 'servo-sumo-view';
 /** Partner id for the robot's own last saved brain. */
 const PAST = 'past';
-
-/** The newest brain, unless its running average has dropped well below the best one seen. */
-function pickBrain(t: Trainer, smooth: number): Brain {
-  return t.brain(smooth < t.best - Math.max(1, Math.abs(t.best) * .3) ? 'best' : 'latest');
-}
 
 export async function trainingScreen([id]: string[]): Promise<Screen> {
   const [mj, all] = await Promise.all([loadPhysics(), store.robots()]), found = all.find(r => r.id === id);
@@ -73,7 +65,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     const rng = new Rng(seed), drill = past?.drill ?? liveDrill, pool = chosen(), foe = drill !== 'spar' ? null : pool.find(r => r.id === watchFoe) ?? pool[rng.int(pool.length)] ?? null;
     const arena = new Arena(mj, robot.design, foe ? { kind: 'robot', design: foe.design } : drill === 'push' ? { kind: 'crate', mass: rng.int(2) ? 1.5 : 3 } : { kind: 'none' });
     demo = {
-      arena, drill, rng, ended: 0, me: new Policy(arena.motors[0].length, past?.theta ?? snaps.newest!.theta), foe: foe && new Policy(arena.motors[1].length, fittedBrain(foe.design, foe.brain).theta),
+      arena, drill, rng, ended: 0, me: new Policy(arena.motors[0].length, past?.theta ?? snaps.newest!.theta, work.net), foe: foe && new Policy(arena.motors[1].length, fittedBrain(foe.design, foe.brain).theta, foe.brain?.net),
       meshes: new RobotMeshes(arena, foe ? paintPair(robot.id, foe.id) : [PAINT[paintOf(robot.id)], '#b98a4e']),
     };
     arena.reset(seed); newMark(); demo.meshes.capture(); demo.meshes.capture();
@@ -167,10 +159,10 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
       try {
         for (const [drill, limit] of plan) {
           status(drill, 0, limit, null);
-          await pool.setJob({ design: robot.design, motorIds: work.motors, drill, sparring: drill === 'spar' ? sparring : [] });
+          await pool.setJob({ design: robot.design, motorIds: work.motors, net: work.net, drill, sparring: drill === 'spar' ? sparring : [] });
           if (me.stopped) break;
           liveDrill = drill; chart.startLesson(); if (!past) startDemo(); drawTimeline();
-          const t = me.trainer = new Trainer(pool, work, newSeed(), OPTIONS[drill]), base = total;
+          const t = me.trainer = new Trainer(pool, work, newSeed(), DRILL_ES[drill]), base = total;
           while (!me.stopped && t.generation < limit) {
             const from = performance.now(), p = await t.step();
             me.smooth = p.generation === 1 ? p.score : .85 * me.smooth + .15 * p.score;
@@ -190,7 +182,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     stage.setLight(true); render();
   }
   /** Moves what the running lesson has learned into `work`. */
-  function bank(r: NonNullable<typeof run>) { if (r.trainer?.generation) work = pickBrain(r.trainer, r.smooth); r.trainer = null; if (!closed) { remember(work.theta); drawTimeline(); } }
+  function bank(r: NonNullable<typeof run>) { if (r.trainer?.generation) work = r.trainer.result(); r.trainer = null; if (!closed) { remember(work.theta); drawTimeline(); } }
   async function stop() { const r = run; if (!r) return; r.stopped = true; r.pool.dispose(); await r.done; }
   async function keep() {
     await stop();

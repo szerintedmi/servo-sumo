@@ -47,6 +47,9 @@ UPDATE robots SET source = NULL, retired = 1 WHERE source IS NOT NULL AND EXISTS
     AND (o.retired, o.created_at, o.rowid) < (robots.retired, robots.created_at, robots.rowid));
 DROP INDEX robots_source;
 CREATE UNIQUE INDEX robots_source ON robots(player_id, source);
+`, `
+-- 1: the key of a player's agent, sent as a bearer token. 0: a browser's cookie.
+ALTER TABLE sessions ADD COLUMN agent INTEGER NOT NULL DEFAULT 0;
 `];
 
 export function openDb(path: string): Database {

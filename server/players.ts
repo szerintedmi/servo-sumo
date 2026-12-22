@@ -20,16 +20,41 @@ export class Players {
   name(id: string): string { return (this.db.query('SELECT name FROM players WHERE id = ?').get(id) as { name: string }).name; }
   linked(id: string): ProviderId[] { return (this.db.query('SELECT DISTINCT provider FROM identities WHERE player_id = ? ORDER BY provider').all(id) as { provider: ProviderId }[]).map(r => r.provider); }
 
-  /** Returns the secret for the cookie. */
-  signIn(player: string): string {
+  /** Returns the secret for the cookie, or the key for an agent. A player has one agent key, so a new one replaces it. */
+  signIn(player: string, agent = false): string {
     const t = randomBytes(32).toString('base64url');
+    if (agent) {
+      this.db.query('DELETE FROM sessions WHERE player_id = ? AND agent = 1').run(player);
+      // Something allowed before this key was made must not replace it.
+      this.dropCodes(player);
+    }
     this.db.query('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
-    this.db.query('INSERT INTO sessions (hash, player_id, expires_at) VALUES (?, ?, ?)').run(hash(t), player, Date.now() + SESSION_DAYS * DAY);
+    this.db.query('INSERT INTO sessions (hash, player_id, expires_at, agent) VALUES (?, ?, ?, ?)').run(hash(t), player, Date.now() + SESSION_DAYS * DAY, +agent);
     return t;
   }
+  /** Codes on their way from the player's browser to the agent kit. Lost in a restart, which costs one more click. */
+  private codes = new Map<string, { player: string; challenge: string; until: number }>();
+  private dropCodes(player: string) { for (const [k, c] of this.codes) if (c.player === player || c.until < Date.now()) this.codes.delete(k); }
+  /** The player lets a program on their computer have their agent key. It can fetch it once, within a minute. */
+  allow(player: string, challenge: string): string {
+    this.dropCodes(player);
+    const code = randomBytes(32).toString('base64url');
+    this.codes.set(hash(code), { player, challenge, until: Date.now() + 60_000 });
+    return code;
+  }
+  /** Only the program that asked knows the verifier behind the challenge. One try per code. */
+  redeem(code: string, verifier: string): { player: Player; key: string } | null {
+    const c = this.codes.get(hash(code));
+    this.codes.delete(hash(code));
+    if (!c || c.until < Date.now() || createHash('sha256').update(verifier).digest('base64url') !== c.challenge) return null;
+    // Deleted meanwhile, or merged into another account.
+    const player = this.db.query('SELECT id, name FROM players WHERE id = ?').get(c.player) as Player | null;
+    return player && { player, key: this.signIn(player.id, true) };
+  }
   signOut(t: string) { this.db.query('DELETE FROM sessions WHERE hash = ?').run(hash(t)); }
-  who(t: string | undefined): Player | null {
-    return t ? this.db.query('SELECT p.id, p.name FROM sessions s JOIN players p ON p.id = s.player_id WHERE s.hash = ? AND s.expires_at > ?').get(hash(t), Date.now()) as Player | null : null;
+  /** A cookie is no agent key and the other way round: agents may do less. */
+  who(t: string | undefined, agent = false): Player | null {
+    return t ? this.db.query('SELECT p.id, p.name FROM sessions s JOIN players p ON p.id = s.player_id WHERE s.hash = ? AND s.expires_at > ? AND s.agent = ?').get(hash(t), Date.now(), +agent) as Player | null : null;
   }
 
   /**
@@ -46,6 +71,10 @@ export class Players {
           this.makeRoom(known.player_id, guest.id);
           this.db.query('UPDATE robots SET player_id = ? WHERE player_id = ?').run(known.player_id, guest.id);
           this.db.query('UPDATE fights SET player_id = ? WHERE player_id = ?').run(known.player_id, guest.id);
+          // A player has one agent key. If both have one, the newer stays, as it would have replaced the other.
+          this.db.query(`DELETE FROM sessions WHERE agent = 1 AND player_id IN (?1, ?2) AND rowid NOT IN (
+            SELECT rowid FROM sessions WHERE agent = 1 AND player_id IN (?1, ?2) ORDER BY expires_at DESC, rowid DESC LIMIT 1)`).run(known.player_id, guest.id);
+          this.db.query('UPDATE sessions SET player_id = ? WHERE player_id = ? AND agent = 1').run(known.player_id, guest.id);
           this.db.query('DELETE FROM players WHERE id = ?').run(guest.id);
         }
         return known.player_id;

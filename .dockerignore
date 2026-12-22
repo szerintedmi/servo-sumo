@@ -8,6 +8,7 @@
 !index.html
 !public/
 !src/
+!kit/
 !server/
 !scripts/backup-db.ts
 !deploy/compose.yaml

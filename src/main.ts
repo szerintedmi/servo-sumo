@@ -4,13 +4,14 @@ import { fill, h, message, toast } from './ui/dom.ts';
 import type { Mount, Screen } from './ui/screen.ts';
 import { accountScreen } from './ui/screens/account.ts';
 import { arenaScreen } from './ui/screens/arena.ts';
+import { connectScreen } from './ui/screens/connect.ts';
 import { garageScreen } from './ui/screens/garage.ts';
 import { leaderboardScreen } from './ui/screens/leaderboard.ts';
 import { replayScreen } from './ui/screens/replay.ts';
 import { trainingScreen } from './ui/screens/training.ts';
 import { workshopScreen } from './ui/screens/workshop.ts';
 
-const ROUTES: Record<string, Mount> = { garage: garageScreen, build: workshopScreen, train: trainingScreen, arena: arenaScreen, leaderboard: leaderboardScreen, replay: replayScreen, account: accountScreen };
+const ROUTES: Record<string, Mount> = { garage: garageScreen, build: workshopScreen, train: trainingScreen, arena: arenaScreen, leaderboard: leaderboardScreen, replay: replayScreen, account: accountScreen, connect: connectScreen };
 const main = document.getElementById('main')!;
 let current: Screen | null = null, shown = '', turn = 0, asking = false, first = true;
 

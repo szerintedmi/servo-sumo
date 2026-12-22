@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
 
 const problems: string[] = [];
@@ -158,4 +160,46 @@ test('signing in, choosing a name, and signing out', async ({ page }) => {
   await page.screenshot({ path: 'test-results/mobile.png' });
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+});
+
+test('allow an agent in the browser', async ({ page, request, baseURL }, info) => {
+  const kit = spawn('bun', ['kit/main.ts', 'register'], { env: { ...process.env, SERVO_SUMO_URL: baseURL, SERVO_SUMO_DIR: info.outputPath('garage'), SERVO_SUMO_KEY: '', BROWSER: 'true' } });
+  try {
+    let out = '', err = '';
+    kit.stdout.on('data', d => { out += d; }); kit.stderr.on('data', d => { err += d; });
+    const ended = new Promise(ok => kit.on('exit', ok));
+    await expect.poll(() => err).toMatch(/http\S+\n/);
+    await page.goto(err.match(/http\S+/)![0]);
+    await expect(page.getByRole('heading', { name: 'Connect your agent?' })).toBeVisible();
+    await page.screenshot({ path: 'test-results/connect.png' });
+    await page.getByRole('button', { name: 'Allow' }).click();
+    await page.getByRole('textbox', { name: 'Player name' }).fill('Mika');
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(page.getByRole('heading', { name: 'Your agent is connected' })).toBeVisible();
+    expect(await ended).toBe(0);
+    expect(JSON.parse(out).player).toBe('Mika');
+    const { key } = Object.values(JSON.parse(readFileSync(info.outputPath('garage', 'account.json'), 'utf8')))[0] as { key: string };
+    expect((await (await request.get('/api/me', { headers: { authorization: `Bearer ${key}` } })).json()).player.name).toBe('Mika');
+  } finally { kit.kill(); }
+});
+
+test('connect an agent, which then plays under the same name', async ({ page, context, request }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByRole('link', { name: 'Leaderboard', exact: true }).click();
+  await page.getByRole('button', { name: 'Connect an agent' }).click();
+  await page.getByRole('button', { name: 'Copy' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('register without a name or key');
+  await page.getByRole('button', { name: 'Make a key' }).click();
+  await page.getByRole('textbox', { name: 'Player name' }).fill('Mika');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('button', { name: 'Copy' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/agent.png' });
+  const text = await page.evaluate(() => navigator.clipboard.readText()), [, guide, key] = text.match(/Read (\S+) first\. My key is (\S+)$/)!;
+  expect(await (await request.get(guide)).text()).toContain('# Servo Sumo for agents');
+  const me = await request.get('/api/me', { headers: { authorization: `Bearer ${key}` } });
+  expect((await me.json()).player.name).toBe('Mika');
+  await page.getByRole('button', { name: 'Done' }).click();
+  await expect(page.getByRole('button', { name: 'Account: Mika' })).toBeVisible();
 });

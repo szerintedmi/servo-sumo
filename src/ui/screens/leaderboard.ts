@@ -1,4 +1,5 @@
 import type { MatchRecord } from '../../store/index.ts';
+import { connectAgent } from '../agent.ts';
 import { h, message } from '../dom.ts';
 import { online, type RankedRobot } from '../online.ts';
 import { elo, eloChange, record, resultText } from '../robot-info.ts';
@@ -19,7 +20,7 @@ export async function leaderboardScreen(): Promise<Screen> {
   }
   return {
     title: 'Leaderboard', nav: 'leaderboard',
-    el: h('div', { class: 'page board' }, h('div', { class: 'page-head' }, h('h1', {}, 'Leaderboard'), h('a', { class: 'btn main', href: '#/arena' }, 'Fight for a place')),
+    el: h('div', { class: 'page board' }, h('div', { class: 'page-head' }, h('h1', {}, 'Leaderboard'), h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: () => void connectAgent() }, 'Connect an agent'), h('a', { class: 'btn main', href: '#/arena' }, 'Fight for a place'))),
       board.length ? h('div', { class: 'scroll', tabindex: 0, role: 'region', 'aria-label': 'Rankings' }, h('table', { class: 'ranks' },
         h('thead', {}, h('tr', {}, ['Rank', 'Robot', 'Elo', 'Won-lost-drawn', 'Latest fights'].map(t => h('th', { scope: 'col' }, t)), h('td', {}))),
         h('tbody', {}, board.map((r, i) => h('tr', { class: r.owner === 'me' ? 'mine' : '', 'data-robot': r.id },

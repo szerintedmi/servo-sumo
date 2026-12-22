@@ -2,15 +2,17 @@ import type { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
 import { join, normalize } from 'node:path';
 import { cleanName } from '../src/store/transfer.ts';
+import { AgentKit } from './kit.ts';
 import { begin, finish, isProvider, type Keys, type ProviderId } from './oauth.ts';
 import { Busy } from './physics.ts';
 import { Players, SESSION_DAYS } from './players.ts';
 import { type Ranked, Refused } from './ranked.ts';
 
 export interface AppOptions { db: Database; ranked: Ranked; /** The site's address, such as https://sumo.example.com. */ origin: string; keys: Partial<Record<ProviderId, Keys>>; /** The built page. */ dist?: string; fetch?: typeof fetch }
-const BODY_MAX = 200_000, GUESTS_PER_HOUR = 20;
+const BODY_MAX = 250_000, GUESTS_PER_HOUR = 20;
 
 const json = (v: unknown, status = 200, headers: HeadersInit = {}) => Response.json(v, { status, headers: { 'cache-control': 'no-store', ...headers } });
+const text = (v: string, type: string) => new Response(v, { headers: { 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-cache' } });
 // MuJoCo's loader builds functions from strings, hence unsafe-eval. The page loads nothing from elsewhere.
 const SECURITY = {
   'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
@@ -18,7 +20,7 @@ const SECURITY = {
 };
 
 export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get = fetch }: AppOptions) {
-  const players = new Players(db), secure = origin.startsWith('https:');
+  const players = new Players(db), kit = new AgentKit(origin, ranked.game), secure = origin.startsWith('https:');
   // __Host- keeps other subdomains from planting a cookie here. Browsers accept it over https only.
   const SID = secure ? '__Host-sid' : 'sid', TRIP = secure ? '__Host-trip' : 'trip';
   const cookie = (name: string, v: string, age: number) => `${name}=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`;
@@ -48,13 +50,30 @@ export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get 
 
   async function api(req: Request, path: string[]): Promise<Response> {
     const write = req.method !== 'GET' && req.method !== 'HEAD';
+    // Agents send a key instead of a cookie. No other site can make a browser do that, so they need no origin.
+    const key = req.headers.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1], agent = key !== undefined;
+    if (path.length === 1 && req.method === 'POST' && path[0] === 'agents') {
+      const n = name((await body(req)).name);
+      guestLimit(req);
+      const p = players.create(n);
+      return json({ player: p, key: players.signIn(p.id, true) }, 201);
+    }
+    // The kit comes for the key its player allowed in the browser. The code and the verifier are all the proof there is.
+    if (path.length === 1 && req.method === 'POST' && path[0] === 'token') {
+      const { code, verifier } = await body(req), r = typeof code === 'string' && typeof verifier === 'string' ? players.redeem(code, verifier) : null;
+      if (!r) throw new Refused(400, 'This permission is no longer valid. Register again.');
+      return json(r, 201);
+    }
     // Sites on sibling subdomains count as "same site" for cookies, so check who is asking.
-    if (write && req.headers.get('origin') !== origin) throw new Refused(403, 'This request came from another site.');
-    const sid = cookies(req).get(SID) ?? undefined, me = players.who(sid), route = `${req.method} ${path[0] ?? ''}`, [, id, act] = path;
+    if (write && !agent && req.headers.get('origin') !== origin) throw new Refused(403, 'This request came from another site. Agents need the header "Authorization: Bearer <key>".');
+    const sid = agent ? undefined : cookies(req).get(SID) ?? undefined, me = players.who(agent ? key : sid, agent), route = `${req.method} ${path[0] ?? ''}`, [, id, act] = path;
+    if (agent && !me) throw new Refused(401, 'This key is not valid. It may have been replaced by a newer one.');
+    if (agent && write && ['me', 'key', 'connect', 'guest', 'logout'].includes(path[0])) throw new Refused(403, 'An agent key can manage robots, not the account.');
     const need = () => { if (!me) throw new Refused(401, 'You are not signed in.'); return me.id; };
     // Tabs share the cookie, so a page can show one player while another is signed in. It says whom it means.
+    // A key belongs to one player, so agents needn't.
     const other = () => new Refused(412, 'You are signed in as someone else now, perhaps from another tab. Nothing was changed.');
-    const same = () => { const p = need(); if (req.headers.get('x-player') !== p) throw other(); return p; };
+    const same = () => { const p = need(); if (!agent && req.headers.get('x-player') !== p) throw other(); return p; };
     const profile = (p: typeof me) => ({ player: p && { ...p, linked: players.linked(p.id) }, providers: Object.keys(keys), game: ranked.game });
     if (path.length === 1) switch (route) {
       case 'GET me': return json(profile(me));
@@ -68,10 +87,16 @@ export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get 
         const p = players.create(n);
         return json(profile(p), 201, { 'set-cookie': signedIn(p.id) });
       }
+      case 'POST key': return json({ key: players.signIn(same(), true) }, 201);
+      case 'POST connect': {
+        const p = same(), { challenge } = await body(req);
+        if (typeof challenge !== 'string' || !/^[\w-]{43}$/.test(challenge)) throw new Refused(400, 'The request is not readable.');
+        return json({ code: players.allow(p, challenge) }, 201);
+      }
       case 'POST logout': if (sid) players.signOut(sid); return json({}, 200, { 'set-cookie': cookie(SID, '', 0) });
       case 'GET board': return json(ranked.board(me?.id ?? null));
       case 'GET robots': return json(me ? ranked.mine(me.id) : []);
-      case 'GET fights': return json(ranked.recent());
+      case 'GET fights': return json(ranked.recent(new URL(req.url).searchParams.get('robot')));
     }
     if (path.length === 2) switch (route) {
       case 'GET robots': { const f = ranked.fighter(id); if (!f) throw new Refused(404, 'This robot is no longer on the leaderboard.'); return json(f); }
@@ -125,6 +150,14 @@ export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get 
       const [, top, ...rest] = path.split('/');
       if (path === '/healthz') { db.query('SELECT 1').get(); return json({ ok: true, game: ranked.game }); }
       if (top === 'api') return await api(req, rest);
+      if (path === '/agents.md' || path === '/llms.txt') return text(await kit.guide(), 'text/markdown');
+      if (top === 'kit' && rest.length === 1) {
+        if (/^servo-sumo(-\w+)?\.tgz$/.test(rest[0])) return new Response(await kit.tarball(), { headers: { 'content-type': 'application/gzip', 'cache-control': 'no-cache' } });
+        const example = kit.example(rest[0]);
+        if (example) return text(example, 'text/plain');
+      }
+      // The kit knows this server, which may not be where the page is: `bun run dev` has its own.
+      if (top === 'connect' && /^[\w-]+(\/[\w-]+){0,2}$/.test(rest.join('/'))) return new Response(null, { status: 302, headers: { location: `${origin}/#/connect/${rest.join('/')}`, 'cache-control': 'no-store' } });
       if (top === 'auth') return await auth(req, rest);
       return await page(path);
     } catch (e) {

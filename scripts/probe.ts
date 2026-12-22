@@ -4,7 +4,7 @@ import { HOUSE } from '../src/core/house.ts';
 import { loadPhysics } from '../src/core/physics.ts';
 import { newBrain } from '../src/core/policy.ts';
 import { Trainer } from '../src/core/training.ts';
-import { nodePool } from './node-pool.ts';
+import { nodePool } from '../src/workers/node-pool.ts';
 const mj = await loadPhysics(), pool = nodePool(), gens = +(process.argv[2] ?? 60);
 for (const h of HOUSE) {
   const a = new Arena(mj, h.design, { kind: 'none' }); a.reset(1); const z0 = a.pose(0).z;

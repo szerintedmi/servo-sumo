@@ -23,7 +23,8 @@ interface Challenger { source: string; name: string; f: Fighter; same: boolean }
 interface FightRow { id: string; at: number; game: string; seed: number; a_robot: string; a_version: string; a_name: string; a_before: number; a_after: number; b_robot: string; b_version: string; b_name: string; b_before: number; b_after: number; winner: 0 | 1 | null; reason: Outcome['reason']; time: number; /** Both fighters are still stored. */ kept: number }
 
 export class Ranked {
-  private fighting = new Set<string>();
+  /** Players with a fight under way, and which of their robots they took off the leaderboard meanwhile. */
+  private fighting = new Map<string, Set<string>>();
   constructor(private db: Database, private physics: Pick<Physics, 'fight' | 'weigh'>, readonly game: string) {}
 
   /** Puts the house robots in place, and checks every robot again if the game has changed. */
@@ -98,15 +99,18 @@ export class Ranked {
   }
   /** Puts a robot on the leaderboard, or brings its entry up to this build and training. */
   private publish(player: string, { source, name, f, same }: Challenger): Row {
-    // Looked up again: much can have happened while the fight ran.
-    const old = this.place(player, source);
+    // Looked up again: much can have happened while the fight ran. If the player took the robot off the leaderboard, the
+    // fight still counts, or that would be a way out of a loss, but the robot stays off and needs no place.
+    const now = this.entry(player, source), off = !!now && !!this.fighting.get(player)?.has(now.id), old = off ? now : this.place(player, source);
     if (old && same) this.db.query('UPDATE robots SET name = ?, retired = 0 WHERE id = ?').run(name, old.id);
     else this.store(old?.id ?? randomUUID(), player, name, f, START_ELO, source);
+    if (off) this.db.query('UPDATE robots SET retired = 1 WHERE id = ?').run(now.id);
     return this.entry(player, source)!;
   }
   /** Takes a robot off the leaderboard. It keeps its rating, and comes back with its next ranked fight. */
   retire(player: string, id: string) {
     if (!this.db.query('UPDATE robots SET retired = 1 WHERE id = ? AND player_id = ?').run(id, player).changes) throw new Refused(404, 'That robot is not among your ranked robots.');
+    this.fighting.get(player)?.add(id);
   }
 
   /** A ranked fight for a garage robot. The server picks the opponent and the seed, so neither can be chosen to win. */
@@ -115,7 +119,7 @@ export class Ranked {
     const { n, last } = this.db.query('SELECT count(*) AS n, max(at) AS last FROM fights WHERE player_id = ? AND at > ?').get(player, Date.now() - DAY) as { n: number; last: number | null };
     if (n >= LIMITS.fightsPerDay) throw new Refused(429, `That was ${LIMITS.fightsPerDay} ranked fights in a day. Come back tomorrow.`);
     if (last && Date.now() - last < LIMITS.fightGapMs) throw new Refused(429, 'Give the ring a moment to be swept.');
-    this.fighting.add(player);
+    this.fighting.set(player, new Set());
     try {
       const me = await this.check(player, source, file), elo = this.entry(player, source)?.elo ?? START_ELO;
       const near = this.db.query('SELECT * FROM robots WHERE ready = 1 AND retired = 0 AND player_id IS NOT ? ORDER BY abs(elo - ?) LIMIT ?').all(player, elo, LIMITS.near) as Row[];

@@ -112,6 +112,21 @@ test('a page left open cannot touch the account another tab switched to', async 
   await expect(page.getByRole('button', { name: 'Account: Renamed' })).toBeVisible();
 });
 
+test('a first fight does not go to a player who signed in from another tab meanwhile', async ({ page }) => {
+  await own(page, 'Stray');
+  await page.getByRole('button', { name: 'Start the fight' }).click();
+  await page.getByRole('textbox', { name: 'Player name' }).fill('Newcomer');
+  await page.evaluate(() => fetch('/api/guest', { method: 'POST', body: JSON.stringify({ name: 'Other' }) }));
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByText('You are now playing as Other.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Account: Other' })).toBeVisible();
+  expect(problems.splice(0)).toEqual([expect.stringContaining('412')]);
+  expect(await page.evaluate(async () => (await fetch('/api/robots')).json())).toEqual([]);
+  // Knowing that, the player can go on.
+  await page.getByRole('button', { name: 'Start the fight' }).click();
+  await expect(page.locator('.clock')).toBeVisible();
+});
+
 /** The providers themselves are tested with the server. This is what the page makes of the answers. */
 test('signing in, choosing a name, and signing out', async ({ page }) => {
   let player: { id: string; name: string; linked: string[] } | null = null;

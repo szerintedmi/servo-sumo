@@ -136,6 +136,8 @@ describe('players', () => {
     expect((await v.json('DELETE', '/api/me')).status).toBe(412);
     expect((await fight(v)).status).toBe(412);
     expect((await v.send('DELETE', '/api/me', undefined, { 'x-player': '' })).status).toBe(412);
+    // Nor may a page that shows nobody start a guest.
+    expect((await v.json('POST', '/api/guest', { name: 'New' })).status).toBe(412);
     expect(db.query('SELECT count(*) AS n FROM players').get()).toEqual({ n: 2 });
   });
   test('a forged or failed sign-in changes nothing', async () => {
@@ -255,6 +257,20 @@ describe('ranked fights', () => {
     ranked['physics'] = { weigh: async () => 3, fight: broken };
     expect((await fight(v, 'r1', { ...file('New'), brain: { ...brain, theta: brain.theta.map((x: number) => x + .01) } })).status).toBe(503);
     expect(stored()).toEqual(before);
+  });
+  test('a robot taken off during its fight stays off, and the fight still counts', async () => {
+    const v = await guest(), retrained = { ...file('New'), brain: { ...file().brain, theta: file().brain.theta.map((x: number) => x + .01) } };
+    await fight(v);
+    const [{ id }] = await mine(v), off = () => v.json('DELETE', `/api/robots/${id}`);
+    ranked['physics'] = { weigh: async () => 3, fight: async () => { await off(); return result; } };
+    for (const [i, robot] of [file(), retrained].entries()) {
+      expect((await fight(v, 'r1', robot)).status).toBe(201);
+      expect(await mine(v)).toMatchObject([{ id, active: false, matches: 2 + i }]);
+    }
+    // Only a fight asked for afterwards brings it back.
+    ranked['physics'] = { weigh: async () => 3, fight: async () => result };
+    await fight(v);
+    expect(await mine(v)).toMatchObject([{ id, active: true, matches: 4 }]);
   });
   test('a busy server says so, and an account deleted during the check is not an error', async () => {
     const v = await guest(), weigh = (fn: () => Promise<number>) => { ranked['physics'] = { weigh: fn, fight: async () => result }; };

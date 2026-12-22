@@ -34,10 +34,11 @@ export function syncAccount(): Promise<void> {
 export const nameField = (label: string, value = '') => h('label', { class: 'field' }, label, h('input', { name: 'name', value, maxlength: NAME_MAX, required: true, autocomplete: 'nickname', spellcheck: 'false', autofocus: true }));
 export const readName = (f: HTMLFormElement) => cleanName(String(new FormData(f).get('name') ?? ''));
 
-/** Saves a player name: for the given account, or for a new guest. */
-export async function saveName(name: string, player?: string) {
-  if (player) await online.rename(name, player); else await online.join(name);
+/** Saves a player name: for the given account, or for a new guest. Returns the player's id. */
+export async function saveName(name: string, player?: string): Promise<string> {
+  const { player: p } = await (player ? online.rename(name, player) : online.join(name));
   await refreshAccount();
+  return p!.id;
 }
 /** The id of who is playing. Asks for a player name if there is none yet; null if the player would rather not. */
 export async function needPlayer(): Promise<string | null> {
@@ -51,8 +52,7 @@ export async function needPlayer(): Promise<string | null> {
   const v = await ask('Choose a player name', [nameField('Player name'), h('p', { class: 'quiet' }, 'It appears on the leaderboard next to your robots. Their names, builds and training become public too.')],
     [{ value: '', label: 'Cancel' }, { value: 'ok', label: 'Continue', kind: 'main' }], f => { name = readName(f); return name ? null : 'Choose a player name.'; });
   if (v !== 'ok') return null;
-  await saveName(name, p?.id);
-  return (await whoami())?.player?.id ?? null;
+  return saveName(name, p?.id);
 }
 
 const LOGO: Record<ProviderId, string> = {

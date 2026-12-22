@@ -53,14 +53,16 @@ export function createApp({ db, ranked, origin, keys, dist = 'dist', fetch: get 
     const sid = cookies(req).get(SID) ?? undefined, me = players.who(sid), route = `${req.method} ${path[0] ?? ''}`, [, id, act] = path;
     const need = () => { if (!me) throw new Refused(401, 'You are not signed in.'); return me.id; };
     // Tabs share the cookie, so a page can show one player while another is signed in. It says whom it means.
-    const meant = req.headers.get('x-player'), same = () => { const p = need(); if (meant !== p) throw new Refused(412, 'You are signed in as someone else now, perhaps from another tab. Nothing was changed.'); return p; };
+    const other = () => new Refused(412, 'You are signed in as someone else now, perhaps from another tab. Nothing was changed.');
+    const same = () => { const p = need(); if (req.headers.get('x-player') !== p) throw other(); return p; };
     const profile = (p: typeof me) => ({ player: p && { ...p, linked: players.linked(p.id) }, providers: Object.keys(keys), game: ranked.game });
     if (path.length === 1) switch (route) {
       case 'GET me': return json(profile(me));
       case 'PATCH me': { const p = same(), n = name((await body(req)).name); players.rename(p, n); return json(profile({ ...me!, name: n })); }
       case 'DELETE me': players.forget(same()); return json({}, 200, { 'set-cookie': cookie(SID, '', 0) });
       case 'POST guest': {
-        if (me) return json(profile(me));
+        // The page took them for a newcomer. They should see whom they play as before anything happens in that name.
+        if (me) throw other();
         const n = name((await body(req)).name);
         guestLimit(req);
         const p = players.create(n);

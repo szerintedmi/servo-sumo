@@ -18,24 +18,26 @@ export interface OnlineRobot {
 export type RankedRobot = OnlineRobot & { form: ('win' | 'loss' | 'draw')[] };
 export interface OnlineFight { match: MatchRecord; data: ReplayData | null }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, player?: string): Promise<T> {
   let r: Response;
-  try { r = await fetch(`/api/${path}`, { method, ...(method === 'GET' && { signal: AbortSignal.timeout(8000) }), ...(body !== undefined && { body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }) }); }
+  try { r = await fetch(`/api/${path}`, { method, ...(method === 'GET' && { signal: AbortSignal.timeout(8000) }), ...(body !== undefined && { body: JSON.stringify(body) }),
+    headers: { ...(body !== undefined && { 'content-type': 'application/json' }), ...(player && { 'x-player': player }) } }); }
   catch { throw new Error('The server cannot be reached. Check your connection.'); }
   // Something else answers when the page runs without its server.
   if (!r.headers.get('content-type')?.includes('json')) throw new Error('The leaderboard is not available here.');
   const v = await r.json();
-  // Signed out or deleted in another tab.
-  if (r.status === 401) dispatchEvent(new Event('signed-out'));
+  // Another tab signed out, or signed in as someone else.
+  if (r.status === 401 || r.status === 412) dispatchEvent(new Event('account-stale'));
   if (!r.ok) throw new Error((v as { error?: string }).error ?? `The server answered ${r.status}.`);
   return v as T;
 }
 export const online = {
   me: () => call<Me>('GET', 'me'),
   join: (name: string) => call<Me>('POST', 'guest', { name }),
-  rename: (name: string) => call<Me>('PATCH', 'me', { name }),
+  // `player` is whom the page shows. The server refuses if someone else is signed in by now.
+  rename: (name: string, player: string) => call<Me>('PATCH', 'me', { name }, player),
   signOut: () => call('POST', 'logout'),
-  forget: () => call('DELETE', 'me'),
+  forget: (player: string) => call('DELETE', 'me', undefined, player),
   board: () => call<RankedRobot[]>('GET', 'board'),
   mine: () => call<OnlineRobot[]>('GET', 'robots'),
   fights: () => call<MatchRecord[]>('GET', 'fights'),
@@ -44,7 +46,7 @@ export const online = {
   retire: (id: string) => call('DELETE', `robots/${encodeURIComponent(id)}`),
   fighter: (id: string) => call<Fighter>('GET', `robots/${encodeURIComponent(id)}`),
   /** A ranked fight. The robot goes along as it is now, so the leaderboard always has its latest build and training. */
-  challenge: (r: RobotRecord) => call<OnlineFight>('POST', `robots/${encodeURIComponent(r.id)}/fight`, { robot: JSON.parse(exportRobot(r)) }),
+  challenge: (r: RobotRecord, player: string) => call<OnlineFight>('POST', `robots/${encodeURIComponent(r.id)}/fight`, { robot: JSON.parse(exportRobot(r)) }, player),
 };
 
 export interface Standings { board: RankedRobot[]; mine: OnlineRobot[]; /** The leaderboard entry of a robot in the garage or a house robot. */ of(r: Pick<RobotRecord, 'id' | 'owner'>): OnlineRobot | undefined }

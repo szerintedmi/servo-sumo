@@ -1,5 +1,5 @@
 import './ui/style.css';
-import { drawAccount, refreshAccount, returnTo } from './ui/account.ts';
+import { drawAccount, returnTo, syncAccount } from './ui/account.ts';
 import { fill, h, message, toast } from './ui/dom.ts';
 import type { Mount, Screen } from './ui/screen.ts';
 import { accountScreen } from './ui/screens/account.ts';
@@ -60,8 +60,10 @@ async function route(again = false) {
 addEventListener('hashchange', () => void route());
 addEventListener('beforeunload', e => { if (current?.dirty?.()) e.preventDefault(); });
 document.querySelector<HTMLAnchorElement>('.skip')!.addEventListener('click', e => { e.preventDefault(); main.focus(); });
-// Someone signed out: what the page shows may no longer be theirs. Unsaved work is, and it needs no account.
+// Someone signed out or in: what the page shows may no longer be theirs. Unsaved work is, and it needs no account.
 addEventListener('account', () => { if (!current?.dirty?.()) void route(true); });
-addEventListener('signed-out', () => void refreshAccount());
+addEventListener('account-stale', () => void syncAccount());
+addEventListener('focus', () => void syncAccount());
+document.addEventListener('visibilitychange', () => { if (!document.hidden) void syncAccount(); });
 void route();
 void drawAccount();

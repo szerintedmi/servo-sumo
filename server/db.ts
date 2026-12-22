@@ -40,6 +40,13 @@ DELETE FROM fights;
 DELETE FROM robots;
 ALTER TABLE robots ADD COLUMN source TEXT;
 CREATE INDEX robots_source ON robots(player_id, source);
+`, `
+-- One entry per player and garage robot. A row without a source is kept only for the fights it was in.
+UPDATE robots SET source = NULL, retired = 1 WHERE source IS NOT NULL AND EXISTS (
+  SELECT 1 FROM robots o WHERE o.player_id = robots.player_id AND o.source = robots.source
+    AND (o.retired, o.created_at, o.rowid) < (robots.retired, robots.created_at, robots.rowid));
+DROP INDEX robots_source;
+CREATE UNIQUE INDEX robots_source ON robots(player_id, source);
 `];
 
 export function openDb(path: string): Database {

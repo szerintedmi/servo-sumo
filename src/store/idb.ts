@@ -11,7 +11,7 @@ const committed = (t: IDBTransaction) => new Promise<void>((ok, fail) => { t.onc
  * one with parts that no longer exist is marked, so that nothing tries to build it.
  */
 function readable(r: RobotRecord): RobotRecord {
-  if (structureErrors(r.design).length) return { ...r, unusable: true };
+  if (structureErrors(r.design, Infinity).length) return { ...r, unusable: true };
   return r.brain && brainProblem(r.brain) ? { ...r, brain: null, outdated: true } : r;
 }
 

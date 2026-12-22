@@ -17,23 +17,42 @@ export async function whoami(): Promise<Me | null> {
 /** Asks the server again and redraws the corner of the page. */
 export async function refreshAccount() { known = null; await drawAccount(); }
 
+let syncing: Promise<void> | null = null;
+/** Catches up with what other tabs did to the account, which they share through the cookie. */
+export function syncAccount(): Promise<void> {
+  return syncing ??= (async () => {
+    const before = await known, now = await online.me().catch(() => null);
+    if (!before || !now || JSON.stringify(before) === JSON.stringify(now)) return;
+    known = Promise.resolve(now);
+    await drawAccount();
+    if (before.player?.id === now.player?.id) return;
+    toast(now.player ? `You are now playing as ${now.player.name || 'a new player'}.` : 'You are signed out.');
+    dispatchEvent(new Event('account'));
+  })().finally(() => { syncing = null; });
+}
+
 export const nameField = (label: string, value = '') => h('label', { class: 'field' }, label, h('input', { name: 'name', value, maxlength: NAME_MAX, required: true, autocomplete: 'nickname', spellcheck: 'false', autofocus: true }));
 export const readName = (f: HTMLFormElement) => cleanName(String(new FormData(f).get('name') ?? ''));
 
-/** Saves a player name: for a new guest, or for the account that is signed in. */
-export async function saveName(name: string) {
-  if ((await whoami())?.player) await online.rename(name); else await online.join(name);
+/** Saves a player name: for the given account, or for a new guest. Returns the player's id. */
+export async function saveName(name: string, player?: string): Promise<string> {
+  const { player: p } = await (player ? online.rename(name, player) : online.join(name));
   await refreshAccount();
+  return p!.id;
 }
-/** Asks for a player name if there is none yet. False if the player would rather not. */
-export async function needPlayer(): Promise<boolean> {
-  if ((await whoami())?.player?.name) return true;
+/** The id of who is playing. Asks for a player name if there is none yet; null if the player would rather not. */
+export async function needPlayer(): Promise<string | null> {
+  const had = (await whoami())?.player;
+  if (had?.name) return had.id;
+  // Someone may have signed in from another tab since.
+  await refreshAccount();
+  const p = (await whoami())?.player;
+  if (p?.name) return p.id;
   let name = '';
   const v = await ask('Choose a player name', [nameField('Player name'), h('p', { class: 'quiet' }, 'It appears on the leaderboard next to your robots. Their names, builds and training become public too.')],
     [{ value: '', label: 'Cancel' }, { value: 'ok', label: 'Continue', kind: 'main' }], f => { name = readName(f); return name ? null : 'Choose a player name.'; });
-  if (v !== 'ok') return false;
-  await saveName(name);
-  return true;
+  if (v !== 'ok') return null;
+  return saveName(name, p?.id);
 }
 
 const LOGO: Record<ProviderId, string> = {

@@ -88,6 +88,10 @@ bun kit/main.ts mcp             # as an MCP server
 - There is one, on the server, and every ranked fight counts for it. Friendly fights run in the browser against any robot and never count.
 - A ranked fight sends the robot along as it is in the garage. The server checks it, picks the opponent and seed, runs the
   fight, and stores the result with both ratings. The browser gets the fighters and the seed and shows the same fight.
+- After that the server runs fights by itself (`server/league.ts`) until the rating is reliable: a typical error of ±40, about 100
+  fights. They wait for everything players do and use a third of a core. New training starts this again.
+- Ratings are fitted to all fights between current versions (`fitRatings` in `src/core/elo.ts`), so their order doesn't matter.
+  Robots too close to tell apart share a rank.
 - A robot joins with its first ranked fight. Each player can have five on the leaderboard; one taken off keeps its Elo and returns
   with its next ranked fight.
 - Players start as guests with just a name, kept by a cookie. Signing in with Google or GitHub makes it last; only the provider's

@@ -2,7 +2,7 @@ import type { RobotRecord } from '../store/index.ts';
 import { h } from './dom.ts';
 import type { OnlineRobot } from './online.ts';
 import { portrait } from './portrait.ts';
-import { elo, PAINT, paintOf, record } from './robot-info.ts';
+import { PAINT, paintOf, rating, record } from './robot-info.ts';
 
 /** A picture that fills in once the robot has been drawn. */
 export function picture(r: Pick<RobotRecord, 'id' | 'design'>, paint = PAINT[paintOf(r.id)]): HTMLImageElement {
@@ -37,7 +37,7 @@ export function banner(r: RobotRecord, opts: { paint?: string; level?: 'h2' | 'h
       h(opts.level ?? 'h3', {}, r.name),
       h('div', { class: 'window' }, picture(r, opts.paint)),
       h('dl', { class: 'facts' },
-        h('div', {}, h('dt', {}, 'Elo'), h('dd', { class: 'elo' }, opts.rated ? elo(opts.rated.elo) : 'None yet')),
+        h('div', {}, h('dt', {}, 'Elo'), h('dd', { class: 'elo' }, opts.rated ? rating(opts.rated) : 'None yet')),
         h('div', {}, h('dt', {}, 'Record'), h('dd', opts.rated ? { title: record(opts.rated) } : {}, opts.rated ? wld(opts.rated) : 'None yet')),
         h('div', {}, h('dt', {}, 'Training'), h('dd', {}, r.brain ? `${r.brain.generations} rounds` : 'None yet'))),
       opts.note ? h('p', { class: 'note' }, opts.note) : null,

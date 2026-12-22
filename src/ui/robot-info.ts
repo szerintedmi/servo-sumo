@@ -58,6 +58,7 @@ export function fittedBrain(d: Design, b: Brain | null): Brain { return b ? adap
 export const fighter = (r: Pick<RobotRecord, 'design' | 'brain'>): Fighter => ({ design: r.design, brain: fittedBrain(r.design, r.brain) });
 
 export const elo = (n: number) => String(Math.round(n));
+export const rating = (r: { elo: number; margin: number }) => `${elo(r.elo)} ±${Math.round(r.margin)}`;
 export const record = (r: { wins: number; losses: number; draws: number }) => `${r.wins} won, ${r.losses} lost, ${r.draws} drawn`;
 export const eloChange = (s: MatchSide) => { const d = Math.round(s.eloAfter) - Math.round(s.eloBefore); return `${d >= 0 ? '+' : '−'}${Math.abs(d)}`; };
 export const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0] >>> 1;

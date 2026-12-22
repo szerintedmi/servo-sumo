@@ -26,7 +26,7 @@ export const test = base.extend<object, { server: string }>({
   server: [async ({}, use, { parallelIndex }) => {
     const port = 5199 + parallelIndex, url = `http://localhost:${port}`, data = `node_modules/.e2e-data-${parallelIndex}`;
     rmSync(data, { recursive: true, force: true });
-    const server = spawn('bun', ['server/main.ts'], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PORT: String(port), PUBLIC_URL: url, DIST_DIR: 'node_modules/.e2e', DATA_DIR: data } });
+    const server = spawn('bun', ['server/main.ts'], { stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PORT: String(port), PUBLIC_URL: url, DIST_DIR: 'node_modules/.e2e', DATA_DIR: data, BACKGROUND_FIGHTS: 'off' } });
     const ended = new Promise<void>(ok => server.on('exit', () => ok()));
     try {
       // Checks that ours still runs, so that a forgotten server on this port is never tested instead.

@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
+import { stopDrawing, test } from './setup.ts';
 
 const problems: string[] = [];
 test.beforeEach(async ({ page }) => {
@@ -29,7 +30,7 @@ async function fightAs(page: Page, player: string) {
   await expect(page.locator('.elo-change dd')).toHaveCount(2);
 }
 
-test('a guest fights, finds the robot on the leaderboard, and manages the account', async ({ page }) => {
+test('a guest fights, finds the robot on the leaderboard, and manages the account', { tag: '@drawn' }, async ({ page }) => {
   await own(page, 'Onna');
   await page.screenshot({ path: 'test-results/arena.png' });
   await page.getByRole('button', { name: 'Start the fight' }).click();
@@ -64,7 +65,9 @@ test('a guest fights, finds the robot on the leaderboard, and manages the accoun
 test('players meet in friendlies, and can leave without a trace', async ({ page, browser }) => {
   await own(page, 'Leaver', 'brick');
   await fightAs(page, 'Sora');
-  const other = await (await browser.newContext()).newPage();
+  const context = await browser.newContext();
+  await stopDrawing(context);
+  const other = await context.newPage();
   await other.goto(new URL(page.url()).origin);
   await own(other, 'Visitor');
   await other.getByRole('link', { name: 'Leaderboard', exact: true }).click();
@@ -83,7 +86,7 @@ test('players meet in friendlies, and can leave without a trace', async ({ page,
   await expect(other.getByRole('row').filter({ hasText: 'Dozer' })).toBeVisible();
   await expect(other.getByRole('row').filter({ hasText: 'Leaver' })).toHaveCount(0);
   await expect(other.getByRole('link', { name: /^Replay Leaver/ })).toHaveCount(0);
-  await other.context().close();
+  await context.close();
 });
 
 test('a page left open cannot touch the account another tab switched to', async ({ page, context }) => {
@@ -131,7 +134,7 @@ test('a first fight does not go to a player who signed in from another tab meanw
 });
 
 /** The providers themselves are tested with the server. This is what the page makes of the answers. */
-test('signing in, choosing a name, and signing out', async ({ page }) => {
+test('signing in, choosing a name, and signing out', { tag: '@drawn' }, async ({ page }) => {
   let player: { id: string; name: string; linked: string[] } | null = null;
   await page.route('**/api/me', async r => {
     if (r.request().method() === 'PATCH') player!.name = r.request().postDataJSON().name;
@@ -163,7 +166,7 @@ test('signing in, choosing a name, and signing out', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
 });
 
-test('allow an agent in the browser', async ({ page, request, baseURL }, info) => {
+test('allow an agent in the browser', { tag: '@drawn' }, async ({ page, request, baseURL }, info) => {
   const kit = spawn('bun', ['kit/main.ts', 'register'], { env: { ...process.env, SERVO_SUMO_URL: baseURL, SERVO_SUMO_DIR: info.outputPath('garage'), SERVO_SUMO_KEY: '', BROWSER: 'true' } });
   try {
     let out = '', err = '';
@@ -184,7 +187,7 @@ test('allow an agent in the browser', async ({ page, request, baseURL }, info) =
   } finally { kit.kill(); }
 });
 
-test('connect an agent, which then plays under the same name', async ({ page, context, request }) => {
+test('connect an agent, which then plays under the same name', { tag: '@drawn' }, async ({ page, context, request }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.getByRole('link', { name: 'Leaderboard', exact: true }).click();
   await page.getByRole('button', { name: 'Connect an agent' }).click();

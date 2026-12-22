@@ -1,0 +1,4 @@
+scripts:
+  setup: |
+    cp "$ORCA_ROOT_PATH/.env.local" .env.local
+    bun install

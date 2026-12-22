@@ -96,5 +96,5 @@ export async function drawAccount() {
     h('a', { href: '#/account' }, 'Account settings'),
     // A guest who signs out could never come back.
     guest ? null : h('button', { type: 'button', onclick: () => void signOut() }, 'Sign out')));
-  if (!p.name && !location.hash.startsWith('#/account')) go('#/account/new');
+  if (!p.name && !/^#\/(account|connect)/.test(location.hash)) go('#/account/new');
 }

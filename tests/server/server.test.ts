@@ -1,10 +1,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { Database } from 'bun:sqlite';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { Outcome } from '../../src/core/arena.ts';
 import { HOUSE } from '../../src/core/house.ts';
 import { Match } from '../../src/core/match.ts';
 import { loadPhysics } from '../../src/core/physics.ts';
+import { COMMANDS } from '../../kit/commands.ts';
+import { newBrain } from '../../src/core/policy.ts';
+import { robotXml } from '../../src/core/mjcf.ts';
 import { createApp } from '../../server/app.ts';
 import { openDb } from '../../server/db.ts';
 import { gameVersion } from '../../server/game-version.ts';
@@ -281,6 +286,148 @@ describe('ranked fights', () => {
   });
 });
 
+describe('agents', () => {
+  const call = async (method: string, path: string, key?: string, data?: unknown) => {
+    const r = await app(new Request(ORIGIN + path, { method, headers: key ? { authorization: `Bearer ${key}` } : {}, body: data === undefined ? undefined : JSON.stringify(data) }));
+    return { status: r.status, body: await r.json() as any };
+  };
+  test('register themselves and fight without a browser', async () => {
+    const { body: { key, player } } = await call('POST', '/api/agents', undefined, { name: 'Robo Ann' });
+    expect(player.name).toBe('Robo Ann');
+    expect(JSON.stringify(db.query('SELECT * FROM sessions').all())).not.toContain(key);
+    const { status, body } = await call('POST', '/api/robots/bot/fight', key, { robot: file() });
+    expect(status).toBe(201);
+    expect(body.match.sides[0].name).toBe('Bot');
+    expect((await call('GET', '/api/robots', key)).body).toMatchObject([{ name: 'Bot', source: 'bot', active: true }]);
+    expect((await call('GET', `/api/fights?robot=${body.match.sides[0].id}`)).body).toHaveLength(1);
+    expect((await call('GET', '/api/fights?robot=nobody')).body).toEqual([]);
+    expect((await call('POST', '/api/robots/bot/fight', 'wrong', { robot: file() })).status).toBe(401);
+    expect((await call('POST', '/api/robots/bot/fight', undefined, { robot: file() })).status).toBe(403);
+  });
+  test('a player\'s agent key manages robots but not the account, and a new one replaces it', async () => {
+    const v = await guest(), { key } = (await v.json('POST', '/api/key')).body;
+    expect((await call('GET', '/api/me', key)).body.player.name).toBe('Ann');
+    await call('POST', '/api/robots/bot/fight', key, { robot: file() });
+    expect((await v.json('GET', '/api/robots')).body).toHaveLength(1);
+    for (const [m, p] of [['DELETE', '/api/me'], ['PATCH', '/api/me'], ['POST', '/api/key'], ['POST', '/api/logout']]) expect((await call(m, p, key, { name: 'x' })).status).toBe(403);
+    // Neither secret works in the other's place.
+    expect((await call('GET', '/api/me', v.jar.get('__Host-sid')!)).status).toBe(401);
+    const thief = new Visitor(); thief.jar.set('__Host-sid', key);
+    expect((await thief.json('GET', '/api/me')).body.player).toBeNull();
+    const next = (await v.json('POST', '/api/key')).body.key;
+    expect((await call('GET', '/api/me', key)).status).toBe(401);
+    // Signing in to an account the player had before keeps the agent connected.
+    const old = await guest('Old'); await old.signIn('google', 'p1'); await v.signIn('google', 'p1');
+    expect((await call('GET', '/api/me', next)).body.player.name).toBe('Old');
+    expect((await call('GET', '/api/robots', next)).body).toHaveLength(1);
+  });
+  test('when two accounts with an agent merge, only the newer key goes on', async () => {
+    const connect = async (v: Visitor) => (await v.json('POST', '/api/key')).body.key as string;
+    for (const newer of ['guest', 'account']) {
+      const account = await guest('Old'), v = await guest('Phone');
+      await account.signIn('google', newer);
+      const keys: Record<string, string> = {};
+      for (const who of newer === 'guest' ? ['account', 'guest'] : ['guest', 'account']) keys[who] = await connect(who === 'guest' ? v : account);
+      await v.signIn('google', newer);
+      expect((await call('GET', '/api/me', keys[newer])).body.player.name).toBe('Old');
+      expect((await call('GET', '/api/me', keys[newer === 'guest' ? 'account' : 'guest'])).status).toBe(401);
+    }
+  });
+  test('a page that shows someone else gets no key', async () => {
+    const v = await guest(); v.shows = 'somebody';
+    expect((await v.json('POST', '/api/key')).status).toBe(412);
+  });
+  test('a player allows the kit in the browser, which gets a key once and only with its verifier', async () => {
+    const v = await guest(), verifier = 'v'.repeat(43), challenge = createHash('sha256').update(verifier).digest('base64url');
+    const allow = async () => (await v.json('POST', '/api/connect', { challenge })).body.code as string;
+    const redeem = (code: unknown, proof: unknown = verifier) => call('POST', '/api/token', undefined, { code, verifier: proof });
+    const old = (await v.json('POST', '/api/key')).body.key, code = await allow();
+    // Allowing changes nothing until the kit comes for the key.
+    expect((await call('GET', '/api/me', old)).status).toBe(200);
+    const r = await redeem(code);
+    expect(r).toMatchObject({ status: 201, body: { player: { name: 'Ann' } } });
+    expect((await call('GET', '/api/me', r.body.key)).body.player.name).toBe('Ann');
+    expect((await call('GET', '/api/me', old)).status).toBe(401);
+    expect((await redeem(code)).status).toBe(400);
+    // A wrong verifier uses the code up.
+    const second = await allow();
+    expect((await redeem(second, 'x'.repeat(43))).status).toBe(400); expect((await redeem(second)).status).toBe(400);
+    const replaced = await allow(); await allow(); expect((await redeem(replaced)).status).toBe(400);
+    expect((await redeem(undefined)).status).toBe(400);
+    // A key made by hand after the approval is the newer wish.
+    const before = await allow(), manual = (await v.json('POST', '/api/key')).body.key;
+    expect((await redeem(before)).status).toBe(400);
+    expect((await call('GET', '/api/me', manual)).status).toBe(200);
+    const late = await allow(), now = Date.now;
+    try { Date.now = () => now() + 61_000; expect((await redeem(late)).status).toBe(400); } finally { Date.now = now; }
+    // Only the player's own page can allow it.
+    expect((await v.json('POST', '/api/connect', { challenge: 'short' })).status).toBe(400);
+    expect((await v.send('POST', '/api/connect', { challenge }, { origin: 'https://evil.test' })).status).toBe(403);
+    expect((await call('POST', '/api/connect', manual, { challenge })).status).toBe(403);
+    expect((await new Visitor().json('POST', '/api/connect', { challenge })).status).toBe(401);
+    const gone = await allow(); await v.send('DELETE', '/api/me');
+    expect((await redeem(gone)).status).toBe(400);
+  });
+  test('the kit\'s link leads to the page, and nowhere else', async () => {
+    const to = async (path: string) => { const r = await app(new Request(`http://localhost:8790${path}`)); return r.headers.get('location') ?? r.status; };
+    expect(await to('/connect/5000/ab-c/d_e')).toBe(`${ORIGIN}/#/connect/5000/ab-c/d_e`);
+    for (const p of ['/connect', '/connect//evil.test', '/connect/a/b/c/d', '/connect/a%0d%0ab']) expect(await to(p)).toBe(404);
+  });
+  test('brains may have another shape, within limits', async () => {
+    const { body: { key } } = await call('POST', '/api/agents', undefined, { name: 'Robo' }), ms = robotXml(one.design, 'a').motors;
+    const put = (net: object, brain = newBrain(ms, 1, true, { hidden: [32, 32], activation: 'relu', memory: 4 })) => { rest(); return call('POST', '/api/robots/bot/fight', key, { robot: { ...file(), brain: { ...brain, version: 1, net: { ...brain.net, ...net } } } }); };
+    const { status, body } = await put({});
+    expect(status).toBe(201);
+    expect(body.data.fighters[0].brain.net).toEqual({ hidden: [32, 32], activation: 'relu', memory: 4 });
+    for (const [net, why] of [[{ hidden: [32] }, /wrong length/], [{ hidden: [1e9] }, /hidden/], [{ hidden: 'x' }, /hidden/], [{ hidden: [128, 128] }, /limit/], [{ activation: 'sin' }, /activation/], [{ memory: -1 }, /memory/]] as const) {
+      const r = await put(net);
+      expect(r.status).toBe(400); expect(r.body.error).toMatch(why);
+    }
+  });
+  test('the guide is complete and every download in it exists', async () => {
+    const r = await app(new Request(`${ORIGIN}/agents.md`)), text = await r.text();
+    expect(r.headers.get('content-type')).toBe('text/markdown; charset=utf-8');
+    expect(text).not.toMatch(/\{\{|undefined|NaN/);
+    for (const c of COMMANDS) expect(text).toContain(`### ${c.name}\n`);
+    const links = new Set(text.match(/https:\/\/sumo\.test\/kit\/[\w.-]+/g));
+    expect(links.size).toBe(4);
+    for (const l of links) expect((await app(new Request(l))).status).toBe(200);
+    for (const p of ['/kit/nope.py', '/kit/..%2fmain.ts', '/kit/main.ts']) expect((await app(new Request(ORIGIN + p))).status).toBe(404);
+  });
+  test('the packed kit builds, trains and fights', async () => {
+    const dir = resolve('node_modules/.kit-test');
+    rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+    // Inside node_modules, so that it finds the physics engine as an installed package would.
+    await new Bun.Archive(await (await app(new Request(`${ORIGIN}/kit/servo-sumo.tgz`))).bytes()).extract(dir);
+    const server = Bun.serve({ port: 0, fetch: r => app(r) });
+    const sumo = async (...args: string[]) => {
+      const p = Bun.spawn([process.execPath, `${dir}/package/sumo.mjs`, ...args], { env: { ...process.env, SERVO_SUMO_DIR: `${dir}/home`, SERVO_SUMO_URL: server.url.href, SERVO_SUMO_KEY: '' }, stdout: 'pipe', stderr: 'pipe', stdin: 'pipe' });
+      p.stdin.end();
+      const [out, err] = await Promise.all([p.stdout.text(), p.stderr.text()]);
+      return { out: out.startsWith('{') || out.startsWith('[') ? JSON.parse(out) : out, err, code: await p.exited };
+    };
+    try {
+      expect((await sumo('build', 'Kit Bot', '--like', one.id)).out).toMatchObject({ name: 'Kit Bot', problems: [] });
+      expect((await sumo('train', 'Kit Bot', '--lesson', 'move', '--rounds', '1', '--pairs', '2', '--workers', '2')).out).toMatchObject({ state: 'finished', round: 1 });
+      expect((await sumo('practice', 'Kit Bot', '--against', one.id, '--fights', '2')).out.opponents).toHaveLength(1);
+      expect((await sumo('fight', 'Kit Bot')).err).toMatch(/register/);
+      expect((await sumo('train', 'Kit Bot', '--lr', 'oops')).err).toMatch(/number/);
+      expect((await sumo('register', 'Kitty')).out.player).toBe('Kitty');
+      expect((await sumo('fight', 'Kit Bot')).out[0]).toMatchObject({ result: 'win' });
+      rest(); expect((await sumo('fight', 'Kit Bot')).out[0]).toMatchObject({ result: 'win' });
+      expect((await sumo('rename', 'Kit Bot', 'Kit Two')).code).toBe(0);
+      rest(); await sumo('fight', 'Kit Two');
+      const { garage: [own], ranked: [entry] } = (await sumo('robots')).out;
+      expect(entry).toMatchObject({ id: own.ranked_id, source: own.id, name: 'Kit Two', player: 'Kitty', won: 3 });
+      expect((await sumo('fights', 'Kit Two')).out).toHaveLength(3);
+      expect((await sumo('retire', 'Kit Two')).err).toMatch(/id/);
+      for (let i = 0; i < 2; i++) expect((await sumo('retire', own.ranked_id)).out).toEqual({ retired: own.ranked_id });
+      expect(await (await app(new Request(`${ORIGIN}/api/robots/${own.ranked_id}`))).status).toBe(404);
+      expect((await sumo('build')).code).toBe(1);
+    } finally { server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+  }, 60_000);
+});
+
 describe('with real physics', () => {
   let f: any;
   beforeAll(() => { f = null; });
@@ -300,6 +447,20 @@ describe('with real physics', () => {
     expect(await p.weigh(one.design)).toBeGreaterThan(1);
     p.stop();
   });
+});
+
+test('a database from before agents is brought up to date', () => {
+  const dir = resolve('node_modules/.db-test'), path = `${dir}/x.db`;
+  rmSync(dir, { recursive: true, force: true });
+  try {
+    // As the release before left it: the same tables, without the last step.
+    const old = openDb(path);
+    old.run('ALTER TABLE sessions DROP COLUMN agent'); old.run('PRAGMA user_version = 3');
+    old.run("INSERT INTO players VALUES ('p', 'P', 0)"); old.run("INSERT INTO sessions VALUES ('h', 'p', 9)"); old.close();
+    const now = openDb(path);
+    expect(now.query('SELECT * FROM sessions').all()).toEqual([{ hash: 'h', player_id: 'p', expires_at: 9, agent: 0 }]);
+    now.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('files outside the built page are not served', async () => {

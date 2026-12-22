@@ -4,7 +4,7 @@ import { HOUSE } from '../src/core/house.ts';
 import { loadPhysics } from '../src/core/physics.ts';
 import { newBrain } from '../src/core/policy.ts';
 import { Trainer } from '../src/core/training.ts';
-import { nodePool } from './node-pool.ts';
+import { nodePool } from '../src/workers/node-pool.ts';
 const mj = await loadPhysics(), jobs = ['crab', 'spider', 'noodle', 'bulldog', 'centaur'].flatMap(id => [true, false].map(on => ({ id, on })));
 await Promise.all(jobs.map(async ({ id, on }) => {
   const pool = nodePool(1), design = HOUSE.find(h => h.id === id)!.design, a = new Arena(mj, design, { kind: 'none' });

@@ -7,7 +7,7 @@ import { type Fighter, Match } from '../src/core/match.ts';
 import { loadPhysics } from '../src/core/physics.ts';
 import { newBrain } from '../src/core/policy.ts';
 import { type Drill, Trainer } from '../src/core/training.ts';
-import { nodePool } from './node-pool.ts';
+import { nodePool } from '../src/workers/node-pool.ts';
 import { args, brainFor, load, rulesFrom } from './lib.ts';
 const a = args(), target = a.target ?? 'dozer', gens = +(a.gens ?? 14), mj = await loadPhysics(), file = load(a.in ?? 'public/house-brains.json'), rules = rulesFrom(a);
 const p = (type: PartNode['type'], size: PartNode['size']): PartNode => ({ type, size }), core = (size: PartNode['size'], slots: PartNode['slots']): Design => ({ root: { type: 'core', size, slots } });

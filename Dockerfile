@@ -26,6 +26,9 @@ COPY tsconfig.json ./
 COPY public/house-brains.json public/
 COPY src/core src/core
 COPY src/store src/store
+# The server packs the agent kit from its source.
+COPY src/workers src/workers
+COPY kit kit
 COPY server server
 COPY scripts/backup-db.ts scripts/
 # The deploy script reads the Compose file from the image it deploys.

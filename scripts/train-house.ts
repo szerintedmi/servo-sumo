@@ -10,7 +10,7 @@ import type { Fighter } from '../src/core/match.ts';
 import type { Brain } from '../src/core/policy.ts';
 import { Rng } from '../src/core/rng.ts';
 import { type Drill, type EsOptions, Trainer } from '../src/core/training.ts';
-import { nodePool } from './node-pool.ts';
+import { nodePool } from '../src/workers/node-pool.ts';
 import { args, brainFor, load, rulesFrom, save } from './lib.ts';
 
 const a = args(), out = a.out ?? 'public/house-brains.json', gens = +(a.gens ?? 15), rounds = +(a.rounds ?? 4), rules = rulesFrom(a), rng = new Rng(+(a.seed ?? Date.now() % 1e6));

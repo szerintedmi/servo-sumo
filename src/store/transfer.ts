@@ -1,6 +1,6 @@
 import { type Design, designStats, type PartNode, PARTS, type PartType, type Size, type SlotName, validateDesign } from '../core/design.ts';
 import { robotXml } from '../core/mjcf.ts';
-import { type Brain, paramCount } from '../core/policy.ts';
+import { adaptBrain, type Brain, type Net, NET_LIMITS, paramCount } from '../core/policy.ts';
 import { RULES } from '../core/rules.ts';
 import type { RobotRecord } from './types.ts';
 
@@ -18,7 +18,7 @@ const count = (v: unknown) => Number.isInteger(v) && (v as number) >= 0;
 
 /** Rebuilds the part tree from known fields only, so nothing unexpected from a file gets stored. */
 function cleanPart(v: unknown, depth = 0): PartNode {
-  if (!isObj(v) || typeof v.type !== 'string' || !Object.hasOwn(PARTS, v.type)) throw new Error('It has a part this game does not know.');
+  if (!isObj(v) || typeof v.type !== 'string' || !Object.hasOwn(PARTS, v.type)) throw new Error(`It has a part this game does not know${isObj(v) && typeof v.type === 'string' ? `: "${v.type.slice(0, 20)}"` : ''}.`);
   if (typeof v.size !== 'string' || !['s', 'm', 'l'].includes(v.size)) throw new Error('One of its parts has an unknown size.');
   if (depth > 8) throw new Error('Its parts are chained too deep.');
   const n: PartNode = { type: v.type as PartType, size: v.size as Size };
@@ -34,13 +34,33 @@ function cleanPart(v: unknown, depth = 0): PartNode {
   return n;
 }
 
+/** Why a value is not a network shape this game can run, or null if it is. */
+export function netProblem(v: unknown): string | null {
+  const L = NET_LIMITS, size = (x: unknown, max: number) => count(x) && (x as number) <= max;
+  if (!isObj(v) || !Array.isArray(v.hidden) || v.hidden.length > L.layers || !v.hidden.every(u => u !== 0 && size(u, L.units))) return `Its network needs a "hidden" list of at most ${L.layers} layers with 1 to ${L.units} units each.`;
+  if (v.activation !== 'tanh' && v.activation !== 'relu') return 'Its network needs "activation": "tanh" or "relu".';
+  if (!size(v.memory, L.memory)) return `Its network needs "memory": a whole number from 0 to ${L.memory}.`;
+  return null;
+}
+
 /** Why a value is not a usable brain, or null if it is. Checks its own consistency, not whether it fits a body. */
 export function brainProblem(v: unknown): string | null {
   if (!isObj(v) || !Array.isArray(v.motors) || !v.motors.every(m => typeof m === 'string') || !Array.isArray(v.theta)) return 'Its training data is damaged.';
-  if (v.theta.length !== paramCount(v.motors.length)) return 'Its training data has the wrong length.';
+  const shape = v.net === undefined ? null : netProblem(v.net);
+  if (shape) return shape;
+  const need = paramCount(v.motors.length, v.net as Net | undefined);
+  if (v.net !== undefined && need > NET_LIMITS.weights) return `Its network has ${need} weights, the limit is ${NET_LIMITS.weights}.`;
+  if (v.theta.length !== need) return `Its training data has the wrong length: ${v.theta.length} weights instead of ${need}.`;
   if (!v.theta.every(x => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < 1e4)) return 'Its training data contains invalid numbers.';
   if (!count(v.version) || !count(v.generations)) return 'Its training data is damaged.';
   return null;
+}
+
+/** A brain moved onto an edited body. More motors need more weights, so a big network can outgrow the limit: then this throws. */
+export function refitBrain(b: Brain, d: Design): Brain {
+  const next = adaptBrain(b, robotXml(d, 'a').motors, 1), bad = brainProblem(next);
+  if (bad) throw new Error(`Its training can't move to this design. ${bad}${next.net ? ' Use fewer motors.' : ''}`);
+  return next;
 }
 
 /** Reads an exported robot. Throws an Error with a plain reason. A robot over the limits is accepted: it just can't fight yet. */
@@ -62,7 +82,7 @@ export function importRobot(text: string): { name: string; design: Design; brain
     if (p) throw new Error(p);
     const b = v.brain as unknown as Brain, motors = robotXml(design, 'a').motors.map(m => m.id);
     if (b.motors.length !== motors.length || b.motors.some((m, i) => m !== motors[i])) throw new Error('Its training does not match its motors.');
-    brain = { motors: [...b.motors], theta: [...b.theta], version: b.version, generations: b.generations };
+    brain = { motors: [...b.motors], theta: [...b.theta], version: b.version, generations: b.generations, ...(b.net && { net: { hidden: [...b.net.hidden], activation: b.net.activation, memory: b.net.memory } }) };
   }
   return { name: (typeof v.name === 'string' && cleanName(v.name)) || 'Imported robot', design, brain };
 }

@@ -14,7 +14,7 @@ import { type Brain, newBrain } from '../src/core/policy.ts';
 import { type Drill, Trainer } from '../src/core/training.ts';
 import type { Bout, Fight } from './fight-worker.ts';
 import { args, brainFor, load, rulesFrom } from './lib.ts';
-import { nodePool } from './node-pool.ts';
+import { nodePool } from '../src/workers/node-pool.ts';
 
 const a = args(), rules = rulesFrom(a), n = +(a.n ?? 20), mj = await loadPhysics(), file = load(a.in ?? 'public/house-brains.json');
 const house = await Promise.all(HOUSE.map(async h => ({ name: h.id, design: h.design, brain: await brainFor(file, h.id) })));

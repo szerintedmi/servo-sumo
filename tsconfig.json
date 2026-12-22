@@ -6,6 +6,6 @@
     "allowImportingTsExtensions": true, "erasableSyntaxOnly": true, "verbatimModuleSyntax": true,
     "resolveJsonModule": true
   },
-  "include": ["src", "scripts", "tests", "*.config.ts"],
+  "include": ["src", "kit", "scripts", "tests", "*.config.ts"],
   "exclude": ["tests/server", "scripts/backup-db.ts"]
 }

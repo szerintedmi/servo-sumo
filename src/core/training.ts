@@ -2,7 +2,7 @@ import { Arena, type Opponent } from './arena.ts';
 import type { Design } from './design.ts';
 import type { Fighter } from './match.ts';
 import type { Mujoco } from './physics.ts';
-import { adaptBrain, type Brain, Policy } from './policy.ts';
+import { adaptBrain, type Brain, type Net, Policy } from './policy.ts';
 import { Rng } from './rng.ts';
 import { CONTROL_DT, RULES, type Rules } from './rules.ts';
 
@@ -12,6 +12,8 @@ export type Drill = 'move' | 'push' | 'spar';
 export interface EvalJob {
   design: Design;
   motorIds: string[];
+  /** The shape of the brains to score, if not the standard one. */
+  net?: Net;
   drill: Drill;
   sparring: Fighter[];
   rules?: Rules;
@@ -35,7 +37,7 @@ export class Evaluator {
       const a = new Arena(mj, job.design, o, this.rules);
       this.arenas.push(a);
       const foe = o.kind === 'robot' ? job.sparring[i].brain : null;
-      this.foes.push(foe && new Policy(a.motors[1].length, adaptBrain(foe, a.motors[1], 1).theta));
+      this.foes.push(foe && new Policy(a.motors[1].length, adaptBrain(foe, a.motors[1], 1).theta, foe.net));
     });
   }
   dispose() { this.arenas.forEach(a => a.dispose()); }
@@ -49,7 +51,7 @@ export class Evaluator {
 
   private episode(theta: ArrayLike<number>, seed: number): number {
     const { drill } = this.job, i = seed % this.arenas.length, arena = this.arenas[i], foe = this.foes[i];
-    const me = new Policy(arena.motors[0].length, theta), rng = new Rng(seed ^ 0x5bd1e995), R = this.rules.ringRadius;
+    const me = new Policy(arena.motors[0].length, theta, this.job.net), rng = new Rng(seed ^ 0x5bd1e995), R = this.rules.ringRadius;
     const newTarget = () => { const a = rng.range(0, 2 * Math.PI), r = .8 * R * Math.sqrt(rng.next()); arena.target = { x: r * Math.cos(a), y: r * Math.sin(a) }; };
     if (drill === 'move') newTarget();
     foe?.reset();
@@ -100,6 +102,11 @@ export interface Progress { generation: number; score: number; best: number }
 export interface EsOptions { pairs: number; sigma: number; lr: number; episodes: number }
 export const DEFAULT_ES: EsOptions = { pairs: 32, sigma: .08, lr: .04, episodes: 3 };
 
+/** What suits each drill, where it differs from the defaults. */
+export const DRILL_ES: Record<Drill, Partial<EsOptions>> = { move: {}, push: {}, spar: { episodes: 5, lr: .025 } };
+/** A new robot spends this many rounds on each basic before it starts sparring. */
+export const AUTO_BASICS = 40;
+
 /** Evolution strategy: try random nudges to the brain in opposite pairs, then step towards the ones that scored. */
 export class Trainer {
   theta: Float32Array;
@@ -146,9 +153,11 @@ export class Trainer {
   }
   private smooth = 0;
 
+  /** The newest brain, unless its running average has dropped well below the best one seen. */
+  result(): Brain { return this.brain(this.smooth < this.best - Math.max(1, Math.abs(this.best) * .3) ? 'best' : 'latest'); }
   /** The brain as it stands now, ready to save. */
   brain(which: 'latest' | 'best' = 'latest'): Brain {
     const t = which === 'best' ? this.bestTheta : this.theta;
-    return { motors: this.start.motors, theta: Array.from(t, x => +x.toFixed(4)), version: this.start.version + 1, generations: this.start.generations + this.generation };
+    return { motors: this.start.motors, theta: Array.from(t, x => +x.toFixed(4)), version: this.start.version + 1, generations: this.start.generations + this.generation, ...(this.start.net && { net: this.start.net }) };
   }
 }

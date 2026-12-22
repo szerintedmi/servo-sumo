@@ -36,6 +36,10 @@ export const online = {
   join: (name: string) => call<Me>('POST', 'guest', { name }),
   // `player` is whom the page shows. The server refuses if someone else is signed in by now.
   rename: (name: string, player: string) => call<Me>('PATCH', 'me', { name }, player),
+  /** A new key for the player's agent. Any earlier one stops working. */
+  agentKey: (player: string) => call<{ key: string }>('POST', 'key', undefined, player),
+  /** Allows the agent kit on this computer to fetch a key, with a code that works once. */
+  connect: (challenge: string, player: string) => call<{ code: string }>('POST', 'connect', { challenge }, player),
   signOut: () => call('POST', 'logout'),
   forget: (player: string) => call('DELETE', 'me', undefined, player),
   board: () => call<RankedRobot[]>('GET', 'board'),

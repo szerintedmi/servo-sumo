@@ -3,7 +3,7 @@ import { Arena } from '../../core/arena.ts';
 import { loadPhysics } from '../../core/physics.ts';
 import { type Brain, Policy } from '../../core/policy.ts';
 import { CONTROL_DT, RULES } from '../../core/rules.ts';
-import { type Coaching, DEFAULT_COACHING, type Drill, type EsOptions, Trainer } from '../../core/training.ts';
+import { type Drill, type EsOptions, Trainer } from '../../core/training.ts';
 import { browserPool } from '../../workers/browser-pool.ts';
 import { Rng } from '../../core/rng.ts';
 import type { WorkerPool } from '../../workers/protocol.ts';
@@ -24,12 +24,6 @@ const OPTIONS: Record<Drill, Partial<EsOptions>> = { move: {}, push: {}, spar: {
 const DRILL: Record<Drill, { name: string; doing: string }> = {
   move: { name: 'Move', doing: 'chasing the mark' }, push: { name: 'Push', doing: 'pushing a crate' }, spar: { name: 'Spar', doing: 'sparring' },
 };
-const SLIDERS: { key: keyof Coaching; label: string; low: string; high: string }[] = [
-  { key: 'aggression', label: 'Aggression', low: 'Waits', high: 'Attacks' },
-  { key: 'caution', label: 'Caution', low: 'Takes risks', high: 'Stays near the centre' },
-  { key: 'balance', label: 'Balance', low: 'Tumbles freely', high: 'Stays upright' },
-  { key: 'efficiency', label: 'Efficiency', low: 'Full power', high: 'Saves energy' },
-];
 const spare = Math.max(1, (navigator.hardwareConcurrency || 4) - 2);
 const WORKERS: Record<Effort, number> = { quiet: Math.min(2, spare), normal: Math.max(1, Math.min(6, Math.round(spare / 2))), full: Math.min(12, spare) };
 const EFFORT_KEY = 'servo-sumo-effort', VIEW_KEY = 'servo-sumo-view';
@@ -48,7 +42,6 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   const bad = problems(mj, robot.design), others = all.filter(r => r.id !== robot.id && !problems(mj, r.design).length);
   const trainedHouse = others.filter(r => r.owner === 'house' && r.brain);
   const partners = new Set((trainedHouse.length ? trainedHouse : others.filter(r => r.owner === 'house')).map(r => r.id));
-  const coaching = { ...DEFAULT_COACHING };
   let lesson: Lesson = robot.brain ? 'spar' : 'auto', effort = (localStorage.getItem(EFFORT_KEY) ?? 'normal') as Effort;
   if (!(effort in WORKERS)) effort = 'normal';
 
@@ -65,7 +58,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
 
   // ---- view: the newest brain, or an earlier one from the timeline
   const stage = new Stage('The robot practising', { far: 4.5 });
-  stage.look([0, -2.7, 1.75], [0, 0, -.05]);
+  stage.look([0, -2.3, 1.5], [0, 0, -.05]);
   const floor = new Dohyo(RULES.ringRadius);
   const mark = new Mesh(new CylinderGeometry(.06, .06, .006, 32).rotateX(Math.PI / 2), new MeshStandardMaterial({ color: '#f0bd45' }));
   mark.receiveShadow = true;
@@ -173,7 +166,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
       try {
         for (const [drill, limit] of plan) {
           status(drill, 0, limit, null);
-          await pool.setJob({ design: robot.design, motorIds: work.motors, drill, coaching: { ...coaching }, sparring: drill === 'spar' ? sparring : [] });
+          await pool.setJob({ design: robot.design, motorIds: work.motors, drill, sparring: drill === 'spar' ? sparring : [] });
           if (me.stopped) break;
           liveDrill = drill; chart.startLesson(); if (!past) startDemo(); drawTimeline();
           const t = me.trainer = new Trainer(pool, work, newSeed(), OPTIONS[drill]), base = total;
@@ -266,12 +259,6 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     { value: 'spar', label: 'Spar', hint: 'Fight real robots.' },
   ], lesson, v => { lesson = v; liveDrill = v === 'auto' ? 'move' : v; past = null; renderPartners(); startDemo(); render(); }, 'cards'));
   setup.append(lessonBox, partnerBox,
-    h('fieldset', { class: 'sliders' }, h('legend', {}, 'Coaching'), SLIDERS.map(s => {
-      const inp = h('input', { type: 'range', min: 0, max: 100, step: 5, value: String(coaching[s.key] * 100), 'aria-describedby': `ends-${s.key}` });
-      const sync = () => { coaching[s.key] = +inp.value / 100; inp.style.setProperty('--at', `${inp.value}%`); };
-      inp.addEventListener('input', sync); sync();
-      return h('label', {}, h('b', {}, s.label), inp, h('span', { class: 'ends', id: `ends-${s.key}` }, h('small', {}, s.low), h('small', {}, s.high)));
-    })),
     segmented<Effort>('Computer effort', [
       { value: 'quiet', label: 'Quiet' }, { value: 'normal', label: 'Normal' }, { value: 'full', label: 'Full' },
     ], effort, v => { effort = v; localStorage.setItem(EFFORT_KEY, v); }));

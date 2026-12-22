@@ -84,7 +84,7 @@ export async function arenaScreen([mineId, foeId]: string[]): Promise<Screen> {
     const names: [string, string] = [a.name, b.name], ids: [string, string] = [a.id, b.id], paints = paintPair(...ids);
     const change = (i: 0 | 1) => { const s = result.sides[i], d = Math.round(s.eloAfter) - Math.round(s.eloBefore); return h('div', { style: `--paint:${paints[i]}` }, h('dt', {}, s.name), h('dd', {}, elo(s.eloAfter), h('small', {}, `${d >= 0 ? '+' : '−'}${Math.abs(d)}`))); };
     const bout = showBout({
-      match, seed: result.seed, result, names, ids, replay: false,
+      match, seed: result.seed, result, names, ids, designs: [a.design, b.design], elos: [result.sides[0].eloBefore, result.sides[1].eloBefore], replay: false,
       panel: again => [result.ranked ? h('dl', { class: 'elo-change', 'aria-label': 'New Elo' }, change(0), change(1)) : null,
         h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn main', onclick: () => void leave(true) }, 'Fight again'), again,
           h('button', { type: 'button', class: 'btn', onclick: () => void leave(false) }, 'Change robots'), h('a', { class: 'btn', href: `#/train/${a.id}` }, `Train ${a.name}`))],

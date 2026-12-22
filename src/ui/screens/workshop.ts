@@ -1,14 +1,14 @@
 import { CanvasTexture, EdgesGeometry, LineBasicMaterial, LineSegments, Sprite, SpriteMaterial, SRGBColorSpace, Vector3 } from 'three';
 import { Arena } from '../../core/arena.ts';
-import { canFit, type Design, designStats, getNode, mirrorPath, type PartNode, PARTS, type PartType, setNode, type Size, type SlotName, validateDesign } from '../../core/design.ts';
-import { slotPose } from '../../core/mjcf.ts';
+import { type Design, designStats, getNode, mirrorPath, type PartNode, PARTS, type PartType, setNode, type Size, type SlotName, validateDesign } from '../../core/design.ts';
+import { slotPose } from '../../core/fit.ts';
 import { loadPhysics } from '../../core/physics.ts';
 import { adaptBrain, type Brain } from '../../core/policy.ts';
 import { RULES } from '../../core/rules.ts';
 import { store } from '../../store/index.ts';
 import { ask, fill, h, message, segmented, toast } from '../dom.ts';
 import { heading } from '../portrait.ts';
-import { massProblem, motorsOf, PAINT, paintOf, SIZE_NAME, slotName, untrainedNote } from '../robot-info.ts';
+import { massProblem, motorsOf, PAINT, paintOf, SIZE_NAME, slotName, toughness, untrainedNote } from '../robot-info.ts';
 import type { Screen } from '../screen.ts';
 import { Dohyo, RobotMeshes, Stage } from '../stage.ts';
 import { missing, robotHeader } from '../widgets.ts';
@@ -60,10 +60,11 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
   function addSlots() {
     const X = arena!.data.xpos, R = arena!.data.xmat, bodies = arena!.model.geom_bodyid;
     for (const p of meshes!.parts) {
+      if (arena!.geomName(p.geom).endsWith('|bracket')) continue;
       const n = getNode(design, p.path)!, b = bodies[p.geom] as number;
       for (const s of PARTS[n.type].slots) {
         if (n.slots?.[s]) continue;
-        const { pos, yaw } = slotPose(n, s), up = s === 'top' ? .03 : 0, out = s === 'top' ? 0 : .028, a = yaw * Math.PI / 180;
+        const { pos, yaw } = slotPose(n, s, p.path ? slotOf(p.path) : null), up = s === 'top' ? .03 : 0, out = s === 'top' ? 0 : .028, a = yaw * Math.PI / 180;
         const v = [pos[0] + out * Math.cos(a), pos[1] + out * Math.sin(a), pos[2] + up], r = 9 * b;
         const m = new Sprite(new SpriteMaterial({ map: plus, depthTest: false }));
         m.scale.setScalar(.034);
@@ -134,22 +135,22 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
       h('span', {}, label), h('b', {}, part ? PARTS[part.type].label : 'Empty'), part ? h('small', {}, SIZE_NAME[part.size]) : null);
     return h('ul', {}, path === '' ? h('li', {}, row('', 'Middle', n)) : null, PARTS[n.type].slots.map(s => {
       const c = n.slots?.[s], p = join(path, s);
-      return h('li', {}, row(p, slotName(s, n), c), c && PARTS[c.type].slots.length ? treeOf(c, p) : null);
+      return h('li', {}, row(p, slotName(s, n, path ? slotOf(path) : null), c), c && PARTS[c.type].slots.length ? treeOf(c, p) : null);
     }));
   }
   function renderPicker() {
     const n = getNode(design, selected), parent = selected ? getNode(design, parentOf(selected))! : null, slot = selected ? slotOf(selected) : null;
     const twin = selected && mirror ? mirrorPath(selected) : null;
     fill(picker,
-      h('h2', {}, slot && parent ? slotName(slot, parent) : 'Middle'),
+      h('h2', {}, slot && parent ? slotName(slot, parent, parentOf(selected) ? slotOf(parentOf(selected)) : null) : 'Middle'),
       twin && getNode(design, parentOf(twin)) ? h('p', { class: 'quiet' }, 'Changes both sides.') : null,
       n ? segmented('Size', (['s', 'm', 'l'] as Size[]).map(s => ({ value: s, label: SIZE_NAME[s], hint: `${PARTS[n.type].cost[s]} points` })), n.size, size => patch(n.type, { size })) : null,
       n?.type === 'segment' ? segmented('Bends', [{ value: 'pitch', label: 'Up and down' }, { value: 'yaw', label: 'Left and right' }], n.axis ?? 'pitch', axis => patch('segment', { axis })) : null,
       n?.type === 'core' ? h('p', {}, PARTS.core.blurb) : null,
-      slot ? h('div', { class: 'parts', role: 'group', 'aria-label': 'Choose a part' }, (Object.keys(PARTS) as PartType[]).filter(t => canFit(t, slot)).map(t => {
-        const i = PARTS[t];
+      slot ? h('div', { class: 'parts', role: 'group', 'aria-label': 'Choose a part' }, (Object.keys(PARTS) as PartType[]).filter(t => t !== 'core').map(t => {
+        const i = PARTS[t], size = n?.size ?? 'm';
         return h('button', { type: 'button', 'data-part': t, 'aria-pressed': String(n?.type === t), onclick: () => place(t) },
-          h('b', {}, i.label), h('span', { class: 'cost' }, `${i.cost[n?.size ?? 'm']} points`), h('small', {}, i.blurb));
+          h('b', {}, i.label), h('span', { class: 'cost' }, `${i.cost[size]} points${RULES.breakForce === null ? '' : `, ${toughness(t, size)}`}`), h('small', {}, i.blurb));
       })) : null,
       slot && n ? h('button', { type: 'button', class: 'btn danger', onclick: removePart }, `Remove ${PARTS[n.type].label.toLowerCase()}`) : null);
   }

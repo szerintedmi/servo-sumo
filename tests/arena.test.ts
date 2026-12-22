@@ -102,6 +102,44 @@ describe('arena', () => {
     expect(at(20)).toBeCloseTo(0.3, 9);
   });
 
+  describe('breakage', () => {
+    const tough = () => arena(design('dozer'), { kind: 'robot', design: design('dozer') }, rules({ breakForce: 100 }));
+    /** Slams b into a, over and over, until something gives. */
+    function crash(a: Arena) {
+      a.reset(1);
+      for (let k = 0; k < 400 && !a.breaks.length; k++) {
+        const v = a.data.qvel, p = a.pose(0), q = a.pose(1), d = Math.hypot(p.x - q.x, p.y - q.y), at = a.model.jnt_dofadr[mj.mj_name2id(a.model, 3, 'b|root')];
+        v[at] = 6 * (p.x - q.x) / d; v[at + 1] = 6 * (p.y - q.y) / d;
+        a.step(null, null);
+      }
+    }
+    it('breaks parts by hard hits, never the core, and mends on reset', () => {
+      const a = tough(), mass = a.mass();
+      crash(a);
+      expect(a.breaks.length).toBeGreaterThan(0);
+      const { side, path } = a.breaks[0];
+      expect(path).not.toBe('');
+      expect(a.wear(side, path)).toBe(1);
+      expect(a.mass(0) + a.mass(1)).toBeLessThan(2 * mass - .1);
+      a.reset(1);
+      expect(a.breaks).toEqual([]);
+      expect(a.wear(side, path)).toBe(0);
+      expect(a.mass(0) + a.mass(1)).toBeCloseTo(2 * mass, 9);
+    });
+    it('breaks nothing when the rule is off', () => {
+      const a = pair();
+      crash(a);
+      expect(a.breaks).toEqual([]);
+    });
+    it('breaks the same parts at the same moment every time, also in a used arena', () => {
+      const run = (a: Arena) => { crash(a); for (let i = 0; i < 50; i++) a.step(null, null); return { breaks: a.breaks, a: { ...a.pose(0) }, b: { ...a.pose(1) } }; };
+      const used = tough(), first = run(used);
+      expect(first.breaks.length).toBeGreaterThan(0);
+      expect(run(used)).toEqual(first);
+      expect(run(tough())).toEqual(first);
+    });
+  });
+
   it('gives both sides the same observations in a mirrored state', () => {
     for (const { id } of HOUSE) {
       const a = pair(rules(), id), m = a.motors[0].length;
@@ -114,4 +152,21 @@ describe('arena', () => {
       }
     }
   });
+});
+
+describe('hammer', () => {
+  const swing = (act: number, seconds: number) => {
+    const a = new Arena(mj, design('knocker'), { kind: 'none' }), k = a.motors[0].findIndex(m => m.id === 'top.swing');
+    a.reset(1, 0);
+    const p = new Policy(a.motors[0].length, new Float64Array(newBrain(a.motors[0], 1).theta.length));
+    p.step = () => { p.act.fill(0); p.act[k] = act; return p.act; };
+    const q = a.model.jnt_qposadr[mj.mj_name2id(a.model, 3, a.motors[0][k].joint)] as number, seen: number[] = [];
+    for (let i = 0; i < seconds * 50; i++) { a.step(p, null); seen.push(a.data.qpos[q] * 180 / Math.PI); }
+    a.dispose();
+    let down = 0, up = true;
+    for (const x of seen.slice(25)) { if (up && x < 10) { up = false; down++; } else if (!up && x > 70) up = true; }
+    return { down, last: seen.at(-1)! };
+  };
+  it('keeps striking while its brain wants it to', () => { expect(swing(1, 4).down).toBeGreaterThanOrEqual(5); });
+  it('waits, raised, when it does not', () => { const s = swing(-1, 2); expect(s.down).toBe(0); expect(s.last).toBeGreaterThan(80); });
 });

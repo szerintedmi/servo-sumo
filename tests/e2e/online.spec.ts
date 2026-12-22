@@ -33,6 +33,7 @@ test('enter a robot as a guest, fight, and watch it again', async ({ page }) => 
   await page.screenshot({ path: 'test-results/online.png' });
 
   await page.getByRole('button', { name: 'Fight with Onna' }).click();
+  await page.getByRole('button', { name: 'Skip to the result' }).click();
   await expect(page.getByRole('button', { name: 'Back to the ranking' })).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: 'Back to the ranking' }).click();
   await expect(row).not.toContainText('0-0-0');
@@ -40,6 +41,7 @@ test('enter a robot as a guest, fight, and watch it again', async ({ page }) => 
   await page.reload();
   await expect(page.getByText('Playing as Hana')).toBeVisible();
   await page.getByRole('link', { name: /^Replay Onna against/ }).first().click();
+  await page.getByRole('button', { name: 'Skip to the result' }).click();
   await expect(page.getByRole('link', { name: 'Back to the ranking' })).toBeVisible({ timeout: 60_000 });
 });
 

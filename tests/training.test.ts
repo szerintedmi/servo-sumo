@@ -5,13 +5,13 @@ import { loadPhysics } from '../src/core/physics.ts';
 import { newBrain } from '../src/core/policy.ts';
 import { Rng } from '../src/core/rng.ts';
 import { SIMPLE_RULES } from '../src/core/rules.ts';
-import { DEFAULT_COACHING, type EvalJob, Evaluator, perturb, type ScorePool, Trainer } from '../src/core/training.ts';
+import { type EvalJob, Evaluator, perturb, type ScorePool, Trainer } from '../src/core/training.ts';
 
 const oneMotor: Motor[] = [{ id: 'fl.roll', joint: 'a|fl|roll', kind: 'spin', lo: -1, hi: 1 }];
 const zippy = HOUSE.find(h => h.id === 'zippy')!.design;
 const zippyMotors = robotXml(zippy, 'a').motors;
 const moveJob: EvalJob = {
-  design: zippy, motorIds: zippyMotors.map(m => m.id), drill: 'move', coaching: DEFAULT_COACHING, sparring: [],
+  design: zippy, motorIds: zippyMotors.map(m => m.id), drill: 'move', sparring: [],
   rules: { ...SIMPLE_RULES, timeLimit: 4 },
 };
 

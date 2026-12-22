@@ -118,7 +118,7 @@ export async function onlineScreen([fightId]: string[]): Promise<Screen> {
       endBout();
       if (next) await bout(next, mineToo); else await lobby();
     };
-    const b = showBout({ match, seed: rec.seed, result: rec, names, ids, replay: !mineToo, panel: again => [
+    const b = showBout({ match, seed: rec.seed, result: rec, names, ids, designs: [data.fighters[0].design, data.fighters[1].design], elos: [rec.sides[0].eloBefore, rec.sides[1].eloBefore], replay: !mineToo, panel: again => [
       h('dl', { class: 'elo-change', 'aria-label': 'New Elo' }, row(0), row(1)),
       h('div', { class: 'row' }, mineToo ? button('Fight again', () => void act(() => leave(true)), 'main') : null, again,
         mineToo ? button('Back to the ranking', () => void act(() => leave(false))) : h('a', { class: 'btn', href: '#/online' }, 'Back to the ranking'))] });

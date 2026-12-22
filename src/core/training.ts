@@ -8,20 +8,16 @@ import { CONTROL_DT, RULES, type Rules } from './rules.ts';
 
 /** move: chase a moving mark. push: shove a crate out. spar: fight real robots. */
 export type Drill = 'move' | 'push' | 'spar';
-/** Player-facing sliders, each 0..1. */
-export interface Coaching { aggression: number; caution: number; balance: number; efficiency: number }
-export const DEFAULT_COACHING: Coaching = { aggression: .5, caution: .5, balance: .5, efficiency: .2 };
 
 export interface EvalJob {
   design: Design;
   motorIds: string[];
   drill: Drill;
-  coaching: Coaching;
   sparring: Fighter[];
   rules?: Rules;
 }
 
-const EPISODE: Record<Drill, number> = { move: 8, push: 10, spar: 14 };
+const EPISODE: Record<Drill, number> = { move: 8, push: 10, spar: Infinity };
 
 /** Scores brains for one job. Lives in a worker; keeps compiled worlds so only the first episode pays for them. */
 export class Evaluator {
@@ -52,32 +48,33 @@ export class Evaluator {
   }
 
   private episode(theta: ArrayLike<number>, seed: number): number {
-    const { drill, coaching: c } = this.job, i = seed % this.arenas.length, arena = this.arenas[i], foe = this.foes[i];
+    const { drill } = this.job, i = seed % this.arenas.length, arena = this.arenas[i], foe = this.foes[i];
     const me = new Policy(arena.motors[0].length, theta), rng = new Rng(seed ^ 0x5bd1e995), R = this.rules.ringRadius;
-    const wApproach = .6 + 1.2 * c.aggression, wPush = 1 + 4 * c.aggression, wCentre = .5 * c.caution, wUp = .1 + .8 * c.balance, wEnergy = .15 * c.efficiency;
-    const lossCost = 1.5 + 3 * c.caution;
     const newTarget = () => { const a = rng.range(0, 2 * Math.PI), r = .8 * R * Math.sqrt(rng.next()); arena.target = { x: r * Math.cos(a), y: r * Math.sin(a) }; };
     if (drill === 'move') newTarget();
     foe?.reset();
-    arena.reset(seed);
+    // Some practice fights start already nose to nose, or near the edge, because those moments decide real ones.
+    const kind = drill === 'spar' ? rng.int(4) : 3;
+    arena.reset(seed, kind === 0 ? .2 : undefined, kind <= 1 ? .3 : 0);
     const gap = () => { const a = arena.pose(0), b = arena.pose(1); return Math.hypot(a.x - b.x, a.y - b.y); };
     let score = 0, dist = gap(), out = arena.pose(1).r;
     const T = Math.min(EPISODE[drill], this.rules.timeLimit), steps = Math.round(T / CONTROL_DT);
     for (let k = 0; k < steps; k++) {
       arena.step(me, foe);
       const o = arena.outcome, a = arena.pose(0);
-      if (o && o.reason !== 'time') {
+      if (o && (drill === 'spar' || o.reason !== 'time')) {
         if (o.reason === 'glitch') return -10;
-        const early = 1 - o.time / T;
-        return score + (o.winner === 0 ? 4 + 2 * early : -lossCost * (1 + early));
+        // A real fight counts for nothing but its result, a little more for a fast win or a late loss.
+        return score + (o.winner === null ? 0 : (o.winner === 0 ? 1 : -1) * (4 + 2 * (1 - o.time / T)));
       }
+      if (drill === 'spar') continue;
       const d = gap(), r = arena.pose(1).r;
-      score += (drill === 'move' ? 2 : wApproach) * (dist - d);
+      score += (drill === 'move' ? 2 : 1.2) * (dist - d);
       dist = d;
       if (drill === 'move') { if (d < .14) { score += .5; newTarget(); dist = gap(); } }
-      else { score += wPush * (r - out); out = r; }
+      else { score += 3 * (r - out); out = r; }
       let e = 0; for (const u of me.act) e += u * u;
-      score -= CONTROL_DT * (wCentre * (a.r / R) ** 2 + wUp * (1 - a.up) + wEnergy * e / Math.max(1, me.m));
+      score -= CONTROL_DT * (.25 * (a.r / R) ** 2 + .5 * (1 - a.up) + .03 * e / Math.max(1, me.m));
     }
     return score;
   }

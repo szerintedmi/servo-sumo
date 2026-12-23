@@ -7,7 +7,7 @@ import type { MatchRecord } from '../store/index.ts';
 import { Cushions } from './cushions.ts';
 import { fill, h, segmented } from './dom.ts';
 import { paintPair, resultText } from './robot-info.ts';
-import { bump, cheer, clack, crack, drum, setSound, soundOn } from './sound.ts';
+import { bump, cheer, clack, crack, drum, setSound, soundOn, wreck } from './sound.ts';
 import { Dohyo, reducedMotion, RobotMeshes, Stage } from './stage.ts';
 
 /** How long to keep filming after the result, so the fall is visible. */
@@ -126,6 +126,18 @@ export function showBout(o: BoutOptions): { el: HTMLElement; focus(): void; disp
     });
   }
 
+  // ---- body condition
+  const hulls = names.map(n => h('i', {})), hullBars = names.map((n, i) => h('div', { class: 'bar', role: 'meter', 'aria-label': `Body of ${n}`, 'aria-valuemin': 0, 'aria-valuemax': 100 }, hulls[i])), left = [-1, -1];
+  function tellBodies() {
+    for (const i of [0, 1] as const) {
+      // Rounded up, so only a wreck shows nothing left.
+      const now = Math.ceil(100 * (1 - m.arena.wear(i, '')));
+      if (now === left[i]) continue;
+      left[i] = now; hulls[i].style.width = `${now}%`;
+      hullBars[i].setAttribute('aria-valuenow', String(now)); hullBars[i].setAttribute('aria-valuetext', `${now}% left`); hullBars[i].classList.toggle('low', now <= 25);
+    }
+  }
+
   // ---- playing
   const call = h('p', { class: 'call', role: 'status' }), time = h('b', { class: 'clock' }), hint = h('small', {}), end = h('div', { class: 'result' });
   const pause = h('button', { type: 'button', class: 'btn pause', 'aria-keyshortcuts': 'Space', title: 'Space bar', onclick: () => setPaused(!paused) });
@@ -147,7 +159,8 @@ export function showBout(o: BoutOptions): { el: HTMLElement; focus(): void; disp
   }
   /** The crowd reacts the moment it is decided. */
   function ending(out: Outcome) {
-    if (out.reason === 'ring-out') { cushions.throw(upset ? 40 : 8, reducedMotion()); drum(.9); }
+    if (out.reason === 'ring-out' || out.reason === 'destroyed') cushions.throw(upset ? 40 : 8, reducedMotion());
+    if (out.reason === 'ring-out') drum(.9); else if (out.reason === 'destroyed') wreck();
     if (out.reason !== 'glitch') cheer(upset);
   }
   function announce(text: string) { if (call.textContent === text) return; call.textContent = text; if (text === COUNTDOWN[2][1]) drum(); else clack(); }
@@ -179,7 +192,7 @@ export function showBout(o: BoutOptions): { el: HTMLElement; focus(): void; disp
     }
     if (!paused) { cushions.move(dt); if (over) bots.fall(dt); }
     bots.draw(over ? 1 : clock / CONTROL_DT);
-    floor.set(m.arena.radius()); tellLosses();
+    floor.set(m.arena.radius()); tellLosses(); tellBodies();
     aim(dt); stage.camera.updateMatrixWorld(); placeTags();
     time.textContent = String(Math.max(0, Math.ceil(rules.timeLimit - (m.arena.outcome?.time ?? m.arena.time))));
     hint.textContent = m.arena.radius() < R ? 'The ring is shrinking' : 'seconds left';
@@ -211,7 +224,7 @@ export function showBout(o: BoutOptions): { el: HTMLElement; focus(): void; disp
   addEventListener('keydown', onkey);
   setPaused(false); finishBox.hidden = note.hidden = !replay;
 
-  const plate = (i: 0 | 1) => h('div', { class: 'side' }, h('span', { class: 'plate', style: `--paint:${paints[i]}` }, names[i]), lost[i]);
+  const plate = (i: 0 | 1) => h('div', { class: 'side' }, h('span', { class: 'plate', style: `--paint:${paints[i]}` }, names[i]), rules.bodyTough === null ? null : h('div', { class: 'hull' }, h('span', { 'aria-hidden': 'true' }, 'Body'), hullBars[i]), lost[i]);
   return {
     el: h('div', {}, h('h1', { class: 'sr' }, `${names[0]} against ${names[1]}`),
       h('div', { class: 'bout' }, stage.el, h('div', { class: 'scorebar' }, plate(0), h('div', { class: 'timer' }, time, hint), plate(1)), call, end),

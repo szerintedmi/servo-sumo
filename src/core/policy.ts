@@ -4,7 +4,7 @@ import { CONTROL_DT } from './rules.ts';
 import { Rng } from './rng.ts';
 
 /** Observation values every robot has, whatever its body; two more follow per motor. See Arena.observe. */
-export const BASE_OBS = 30;
+export const BASE_OBS = 32;
 
 /** The shape of a brain's network. The game trains the standard one; brains trained elsewhere may bring another. */
 export interface Net {

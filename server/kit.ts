@@ -55,7 +55,7 @@ export class AgentKit {
         tools: TOOLS.map(t => `- \`${t.name}\`: ${t.about}`).join('\n'),
         examples: readdirSync(at('kit/examples')).filter(f => f.endsWith('.py')).map(f => `curl -O ${this.origin}/kit/${f}`).join('\n'),
       };
-      for (const [k, v] of Object.entries({ ...RULES, ...LIMITS, versionsPerDay: RATING.versionsPerDay, ...NET_LIMITS })) fill[k] ??= String(v);
+      for (const [k, v] of Object.entries({ ...RULES, ...LIMITS, versionsPerDay: RATING.versionsPerDay, ...NET_LIMITS, bodyLossPercent: Math.round(100 * RULES.bodyLoss) })) fill[k] ??= String(v);
       return read('kit/agents.md').replace(/\{\{(\w+)\}\}/g, (_, k: string) => { if (!(k in fill)) throw new Error(`the guide asks for an unknown value: ${k}`); return fill[k]; });
     })());
   }

@@ -17,9 +17,9 @@ Workers for training, three.js for the picture, IndexedDB for a copy of the gara
 
 - 120 points of parts, at most 5 kg, 12 motors and 20 parts. Any part goes in any slot; parts that
   would clash move apart on brackets, and only what still doesn't fit is refused.
-- If your core leaves the ring, you lose.
+- If your core leaves the ring or is wrecked, you lose.
 - Hard hits wear parts down until they break off, with everything attached. Hammers, fists and spinners do it best. The
-  core never breaks.
+  core wears too, which costs every motor up to a fifth of its strength.
 - After 8 s the ring shrinks. At 20 s the robot nearer the centre wins.
 
 The numbers live in `src/core/rules.ts` and the part costs in `src/core/design.ts`. Why they are what they are:

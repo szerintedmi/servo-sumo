@@ -30,6 +30,13 @@ describe('the garage', () => {
     await expect(lab.build({ name: 'Al', net: { hidden: [8] } })).rejects.toThrow(/fresh/);
     expect(await lab.build({ name: 'Al', fresh: true, net: { hidden: [8, 8], memory: 2 } })).toMatchObject({ rounds_trained: 0, net: { hidden: [8, 8], activation: 'tanh', memory: 2 } });
   });
+  it('can build over a robot from an older version of the game', async () => {
+    const { file } = await lab.build({ name: 'Al', design: car() }), r = JSON.parse(readFileSync(file!, 'utf8'));
+    writeFileSync(file!, JSON.stringify({ ...r, brain: { ...r.brain, theta: r.brain.theta.slice(2) } }));
+    await expect(lab.robot('Al')).rejects.toThrow(/older version/);
+    expect(await lab.build({ name: 'Al', design: car(), fresh: true })).toMatchObject({ id: r.id, rounds_trained: 0 });
+    expect(await lab.robot('Al')).toMatchObject({ name: 'Al' });
+  });
   it('trains, saves, and can be stopped', async () => {
     await lab.build({ name: 'Al', design: car() });
     await lab.train({ name: 'Al', lesson: 'move', rounds: 2, pairs: 2, episodes: 1 });
@@ -55,7 +62,7 @@ describe('a robot file that works', () => {
   const saved = (name: string) => readFileSync(join(dir, `${name}.robot.json`), 'utf8');
   it('survives a rebuild that its network is too big for', async () => {
     // Just under the limit with two motors, over it with three.
-    await lab.build({ name: 'Big', design: car(), net: { hidden: [128, 41], activation: 'tanh', memory: 0 } });
+    await lab.build({ name: 'Big', design: car(), net: { hidden: [128, 40], activation: 'tanh', memory: 0 } });
     const before = saved('big');
     await expect(lab.build({ name: 'Big', design: car({ type: 'spinner', size: 's' }) })).rejects.toThrow(/limit is 10000.*fresh/s);
     expect(saved('big')).toBe(before);

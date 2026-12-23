@@ -11,6 +11,7 @@ import { COMMANDS } from '../../kit/commands.ts';
 import { newBrain } from '../../src/core/policy.ts';
 import { robotXml } from '../../src/core/mjcf.ts';
 import { createApp } from '../../server/app.ts';
+import { Garage } from '../../server/garage.ts';
 import { openDb } from '../../server/db.ts';
 import { gameVersion } from '../../server/game-version.ts';
 import { Busy, Physics } from '../../server/physics.ts';
@@ -690,6 +691,19 @@ describe('agents at /mcp', () => {
     expect(next).not.toBe(code);
     expect(await link(key)).toBe(next);
     expect((await work(next, '', {})).body.job.robot).toBe('Bot');
+  }, 20_000);
+  test('robots that no longer fit after an update are gone, with their training', async () => {
+    const { access_token: key } = await connect(await guest());
+    await tool(key, 'build', { name: 'Fits', like: one.id });
+    await waiting(key, 'Old');
+    new Garage(db, 'game-1');
+    expect((await tool(key, 'robots')).garage).toHaveLength(2);
+    expect((await tool(key, 'training')).robot).toBe('Old');
+    const { brain } = db.query("SELECT brain FROM garage WHERE name = 'Old'").get() as { brain: string }, b = JSON.parse(brain);
+    db.query("UPDATE garage SET brain = ? WHERE name = 'Old'").run(JSON.stringify({ ...b, theta: b.theta.slice(2) }));
+    new Garage(db, 'game-1');
+    expect((await tool(key, 'robots')).garage).toMatchObject([{ name: 'Fits' }]);
+    expect((await tool(key, 'training')).state).toBe('none');
   }, 20_000);
   test('neither an outdated runner nor one that hung up takes the job', async () => {
     const { access_token: key } = await connect(await guest()), code = await waiting(key);

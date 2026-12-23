@@ -45,7 +45,17 @@ function untrained(d: Design): Brain { try { return newBrain(robotXml(d, 'a').mo
 
 /** A player's robots, and the training that their own computer does for their agents. */
 export class Garage {
-  constructor(private db: Database, private game: string) {}
+  constructor(private db: Database, private game: string) { this.clear(); }
+  /** Forgets robots whose training no longer fits the game after an update, and trainings that involve one. */
+  private clear() {
+    const old = (b: unknown) => brainProblem(b) !== null;
+    this.db.transaction(() => {
+      for (const r of this.db.query('SELECT player_id, id, brain FROM garage').all() as Record<string, string>[]) if (old(JSON.parse(r.brain))) this.remove(r.player_id, r.id);
+      for (const t of this.db.query('SELECT player_id, robot, course FROM trainings').all() as Record<string, string>[]) {
+        if (!this.db.query('SELECT 1 FROM garage WHERE player_id = ? AND id = ?').get(t.player_id, t.robot) || (JSON.parse(t.course) as Course).sparring.some(f => old(f.brain))) this.db.query('DELETE FROM trainings WHERE player_id = ?').run(t.player_id);
+      }
+    })();
+  }
 
   // ---- robots
   all(player: string): Kept[] { return (this.db.query('SELECT id, name, design, brain FROM garage WHERE player_id = ? ORDER BY created_at').all(player) as Record<string, string>[]).map(r => ({ id: r.id, name: r.name, design: JSON.parse(r.design) as Design, brain: JSON.parse(r.brain) as Brain | null })).map(r => ({ ...r, brain: r.brain ?? untrained(r.design) })); }

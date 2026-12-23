@@ -47,7 +47,7 @@ export class Online {
   private async sameGame() {
     if (!BUILD.game) return;
     const { game } = await (await this.get('/healthz')).json() as { game: string };
-    if (game !== BUILD.game) throw new Problem(`The game has been updated since this kit was made. Get the new kit: its address is in ${SERVER}/agents.md. Your garage stays; train a little more, then fight again.`);
+    if (game !== BUILD.game) throw new Problem(`The game has been updated since this kit was made. Get the new kit: its address is in ${SERVER}/agents.md. If your robots no longer fit, build them again with "fresh": true.`);
   }
 
   async guide() { const r = await this.get('/agents.md'); if (!r.ok) throw new Problem(`${SERVER} has no guide.`); return r.text(); }

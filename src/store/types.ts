@@ -30,7 +30,7 @@ export interface MatchRecord {
   seed: number;
   sides: [MatchSide, MatchSide];
   winner: 0 | 1 | null;
-  reason: 'ring-out' | 'time' | 'glitch';
+  reason: 'ring-out' | 'destroyed' | 'time' | 'glitch';
   time: number;
   /** Whether the fight can still be watched. */
   replayable: boolean;

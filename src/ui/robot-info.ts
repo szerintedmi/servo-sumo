@@ -66,6 +66,7 @@ export const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0] >>> 1
 export function resultText(m: Pick<MatchRecord, 'winner' | 'reason' | 'time'>, names: [string, string]): string {
   const t = `${m.time.toFixed(1)} seconds`;
   if (m.reason === 'glitch') return 'The physics broke, so this fight does not count.';
+  if (m.reason === 'destroyed') return m.winner === null ? 'Both robots wrecked each other.' : `${names[1 - m.winner]} was wrecked after ${t}.`;
   if (m.winner === null) return m.reason === 'time' ? 'Time ran out with both robots still in the ring.' : 'Both robots left the ring together.';
   return m.reason === 'time' ? `Time ran out and ${names[m.winner]} was nearer the centre.` : `${names[1 - m.winner]} left the ring after ${t}.`;
 }
@@ -81,6 +82,6 @@ export function rulesText(): string {
   const r = RULES, s = [`The first robot to leave the ring loses.`];
   if (r.shrinkStart !== null) s.push(`After ${r.shrinkStart} seconds the ring starts to shrink.`);
   s.push(r.onTimeout === 'centre' ? `After ${r.timeLimit} seconds, the robot nearer the centre wins.` : `After ${r.timeLimit} seconds it is a draw.`);
-  if (r.breakForce !== null) s.push('Hard hits break parts off.');
+  if (r.breakForce !== null) s.push(r.bodyTough === null ? 'Hard hits break parts off.' : 'Hard hits break parts off, and a robot whose body is wrecked loses.');
   return s.join(' ');
 }

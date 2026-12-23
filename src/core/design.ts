@@ -19,7 +19,7 @@ export interface PartInfo {
   label: string;
   blurb: string;
   cost: Record<Size, number>;
-  /** How much hard hitting it survives, in newton-seconds above the rules' `breakForce`. The core never breaks. */
+  /** How much hard hitting it survives, in newton-seconds above the rules' `breakForce`. The core is the body: once worn down, the robot is destroyed. */
   tough: Record<Size, number>;
   /** Weapons only: how many times more damage its hits do. */
   hit?: number;
@@ -30,17 +30,17 @@ export interface PartInfo {
 const by = (s: number, m: number, l: number) => ({ s, m, l });
 
 export const PARTS: Record<PartType, PartInfo> = {
-  core: { label: 'Core', blurb: 'Brain and battery. Never breaks, but if it leaves the ring, you lose.', cost: by(10, 16, 24), tough: by(Infinity, Infinity, Infinity), motors: 0, slots: ['front', 'back', 'top', 'fl', 'fr', 'left', 'right', 'bl', 'br'] },
+  core: { label: 'Core', blurb: 'Brain and battery. If it leaves the ring or is wrecked, you lose.', cost: by(10, 16, 24), tough: by(50, 60, 70), motors: 0, slots: ['front', 'back', 'top', 'fl', 'fr', 'left', 'right', 'bl', 'br'] },
   frame: { label: 'Frame', blurb: 'Cheap block with four more slots. Lose it and you lose all it carries.', cost: by(4, 6, 8), tough: by(4, 6, 8), motors: 0, slots: ['front', 'left', 'right', 'top'] },
-  segment: { label: 'Spine segment', blurb: 'Block on a bending joint, with a grippy belly. Chain them for snakes and long bodies.', cost: by(8, 11, 15), tough: by(4, 6, 8), motors: 1, slots: ['front', 'left', 'right', 'top'] },
-  wheel: { label: 'Wheel', blurb: 'Fast. Small sits low, large is quicker and grips a little better.', cost: by(12, 15, 19), tough: by(3, 4, 5), motors: 1, slots: [] },
-  leg: { label: 'Leg', blurb: 'Grips better than any wheel, but is slow and snaps more easily.', cost: by(7, 10, 13), tough: by(2.5, 3.5, 4.5), motors: 2, slots: [] },
+  segment: { label: 'Spine segment', blurb: 'Block on a bending joint, with a grippy belly. Chain them for snakes and long bodies.', cost: by(8, 11, 15), tough: by(16, 24, 32), motors: 1, slots: ['front', 'left', 'right', 'top'] },
+  wheel: { label: 'Wheel', blurb: 'Fast. Small sits low, large is quicker and grips a little better.', cost: by(12, 15, 19), tough: by(12, 16, 20), motors: 1, slots: [] },
+  leg: { label: 'Leg', blurb: 'Grips better than any wheel, but is slow and snaps more easily.', cost: by(7, 10, 13), tough: by(10, 14, 18), motors: 2, slots: [] },
   skid: { label: 'Skid', blurb: 'Slippery peg under the edge that holds it up.', cost: by(2, 2, 3), tough: by(2, 3, 4), motors: 0, slots: [] },
   wedge: { label: 'Wedge', blurb: 'Hinged ramp that slides under wheels. Legs step over it.', cost: by(9, 13, 17), tough: by(2, 3, 4), motors: 0, slots: [] },
   flipper: { label: 'Flipper', blurb: 'Strong paddle. Throws whatever is on top of it.', cost: by(10, 14, 18), tough: by(3, 4, 5), motors: 1, slots: [] },
   hammer: { label: 'Hammer', blurb: 'Heavy head on a swinging arm. Breaks parts, makes you top-heavy.', cost: by(12, 16, 20), tough: by(6, 8, 10), hit: 15, motors: 1, slots: [] },
   fist: { label: 'Fist', blurb: 'Punches straight out. Shoves the rival away, and you too.', cost: by(12, 16, 20), tough: by(6, 8, 10), hit: 12, motors: 1, slots: [] },
-  spinner: { label: 'Spinner', blurb: 'Fast steel bar. Breaks parts, and throws you around as well.', cost: by(12, 17, 22), tough: by(6, 8, 10), hit: 12, motors: 1, slots: [] },
+  spinner: { label: 'Spinner', blurb: 'Fast steel bar. Breaks parts, and throws you around as well.', cost: by(12, 17, 22), tough: by(6, 8, 10), hit: 9, motors: 1, slots: [] },
   armour: { label: 'Armour', blurb: 'Thick steel. Heavy and very hard to break.', cost: by(5, 8, 12), tough: by(16, 24, 32), motors: 0, slots: [] },
 };
 

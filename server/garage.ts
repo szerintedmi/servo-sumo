@@ -46,19 +46,25 @@ function untrained(d: Design): Brain { try { return newBrain(robotXml(d, 'a').mo
 /** A player's robots, and the training that their own computer does for their agents. */
 export class Garage {
   constructor(private db: Database, private game: string) { this.clear(); }
-  /** Forgets robots whose training no longer fits the game after an update, and trainings that involve one. */
+  /**
+   * Forgets what robots have learned if it no longer fits the game after an update, and trainings that involve one. The robots
+   * stay, untrained: browsers would delete their copies too.
+   */
   private clear() {
-    const old = (b: unknown) => brainProblem(b) !== null;
+    const old = (b: unknown) => b !== null && brainProblem(b) !== null, reset = new Set<string>();
     this.db.transaction(() => {
-      for (const r of this.db.query('SELECT player_id, id, brain FROM garage').all() as Record<string, string>[]) if (old(JSON.parse(r.brain))) this.remove(r.player_id, r.id);
+      for (const r of this.db.query('SELECT player_id, id, brain FROM garage').all() as Record<string, string>[]) if (old(JSON.parse(r.brain))) {
+        this.db.query("UPDATE garage SET brain = 'null', rev = ? WHERE player_id = ? AND id = ?").run(randomUUID(), r.player_id, r.id);
+        reset.add(`${r.player_id} ${r.id}`);
+      }
       for (const t of this.db.query('SELECT player_id, robot, course FROM trainings').all() as Record<string, string>[]) {
-        if (!this.db.query('SELECT 1 FROM garage WHERE player_id = ? AND id = ?').get(t.player_id, t.robot) || (JSON.parse(t.course) as Course).sparring.some(f => old(f.brain))) this.db.query('DELETE FROM trainings WHERE player_id = ?').run(t.player_id);
+        if (reset.has(`${t.player_id} ${t.robot}`) || !this.db.query('SELECT 1 FROM garage WHERE player_id = ? AND id = ?').get(t.player_id, t.robot) || (JSON.parse(t.course) as Course).sparring.some(f => old(f.brain))) this.db.query('DELETE FROM trainings WHERE player_id = ?').run(t.player_id);
       }
     })();
   }
 
   // ---- robots
-  all(player: string): Kept[] { return (this.db.query('SELECT id, name, design, brain FROM garage WHERE player_id = ? ORDER BY created_at').all(player) as Record<string, string>[]).map(r => ({ id: r.id, name: r.name, design: JSON.parse(r.design) as Design, brain: JSON.parse(r.brain) as Brain | null })).map(r => ({ ...r, brain: r.brain ?? untrained(r.design) })); }
+  all(player: string): Kept[] { return (this.db.query('SELECT id, name, design, brain FROM garage WHERE player_id = ? ORDER BY created_at, rowid').all(player) as Record<string, string>[]).map(r => ({ id: r.id, name: r.name, design: JSON.parse(r.design) as Design, brain: JSON.parse(r.brain) as Brain | null })).map(r => ({ ...r, brain: r.brain ?? untrained(r.design) })); }
   /** By id or name. Null if there is none. */
   find(player: string, ref: string): Kept | null {
     const all = this.all(player), hits = all.filter(r => r.id === ref), named = hits.length ? hits : all.filter(r => slug(r.name) === slug(ref));

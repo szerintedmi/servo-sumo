@@ -692,17 +692,20 @@ describe('agents at /mcp', () => {
     expect(await link(key)).toBe(next);
     expect((await work(next, '', {})).body.job.robot).toBe('Bot');
   }, 20_000);
-  test('robots that no longer fit after an update are gone, with their training', async () => {
-    const { access_token: key } = await connect(await guest());
+  test('training that no longer fits after an update is gone, but every robot stays', async () => {
+    const v = await guest(), { access_token: key } = await connect(v);
+    // One from the website that was never trained.
+    const blank = (await v.json('PUT', '/api/garage/blank', { robot: { ...file('Blank'), brain: null }, base: null })).body.rev;
     await tool(key, 'build', { name: 'Fits', like: one.id });
     await waiting(key, 'Old');
     new Garage(db, 'game-1');
-    expect((await tool(key, 'robots')).garage).toHaveLength(2);
+    expect((await tool(key, 'robots')).garage).toHaveLength(3);
     expect((await tool(key, 'training')).robot).toBe('Old');
     const { brain } = db.query("SELECT brain FROM garage WHERE name = 'Old'").get() as { brain: string }, b = JSON.parse(brain);
     db.query("UPDATE garage SET brain = ? WHERE name = 'Old'").run(JSON.stringify({ ...b, theta: b.theta.slice(2) }));
     new Garage(db, 'game-1');
-    expect((await tool(key, 'robots')).garage).toMatchObject([{ name: 'Fits' }]);
+    expect((await tool(key, 'robots')).garage).toMatchObject([{ name: 'Blank' }, { name: 'Fits', rounds_trained: house[one.id].brain.generations }, { name: 'Old', rounds_trained: 0 }]);
+    expect((await v.json('GET', '/api/garage/blank')).body.rev).toBe(blank);
     expect((await tool(key, 'training')).state).toBe('none');
   }, 20_000);
   test('neither an outdated runner nor one that hung up takes the job', async () => {

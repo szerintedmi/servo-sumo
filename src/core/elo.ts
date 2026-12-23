@@ -50,6 +50,9 @@ export function fitRatings(robots: Rated[], pairings: Pairing[]): { elo: number;
   return x.map((elo, i) => ({ elo, margin: Math.sqrt(v[i]) }));
 }
 
+/** Whether two ratings differ by no more than the typical error of that difference, or `errors` times as much. */
+export const tooClose = (a: { elo: number; margin: number }, b: { elo: number; margin: number }, errors = 1) => Math.abs(a.elo - b.elo) <= errors * Math.hypot(a.margin, b.margin);
+
 /**
  * Places for a list sorted by Elo, best first. Robots too close to tell apart share one: only those ahead by more than the
  * typical error of the difference count as better. One whose rating is still settling has no place yet.
@@ -58,7 +61,7 @@ export function places(list: { elo: number; margin: number; settled: boolean }[]
   let last = 1;
   return list.map((r, i) => {
     if (!r.settled) return null;
-    const better = list.slice(0, i).filter(o => o.settled && o.elo - r.elo > Math.hypot(o.margin, r.margin)).length;
+    const better = list.slice(0, i).filter(o => o.settled && !tooClose(o, r)).length;
     return (last = Math.max(last, better + 1));
   });
 }

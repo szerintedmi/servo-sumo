@@ -123,6 +123,8 @@ bun kit/main.ts                 # the same commands from source, against the ser
 - A robot from the command line can be on the leaderboard without being in the garage. Its page offers to add it, as the same robot.
 - Ratings are fitted to all fights between current versions (`fitRatings` in `src/core/elo.ts`), so their order doesn't matter.
   Robots too close to tell apart share a rank.
+- Once all ratings are reliable, neighbours in the ranking that are still close fight each other, from the top down, until their
+  ratings are two typical errors of the difference apart or they have met 200 times (`direct` and `apart` in `RATING`).
 - A robot joins with its first ranked fight. Each player can have five on the leaderboard; one taken off keeps its Elo and returns
   with its next ranked fight.
 - Players start as guests with just a name, kept by a cookie. Signing in with Google or GitHub makes it last; only the provider's

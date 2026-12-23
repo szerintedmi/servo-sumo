@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { expectedScore, fitRatings, places, updateElo } from '../src/core/elo.ts';
+import { expectedScore, fitRatings, places, tooClose, updateElo } from '../src/core/elo.ts';
 
 const r = (elo: number, matches = 50) => ({ elo, matches });
 
@@ -71,6 +71,11 @@ describe('fitted ratings', () => {
     }
     const typical = Math.sqrt(off.reduce((a, x) => a + x * x, 0) / off.length);
     expect(typical).toBeGreaterThan(.6); expect(typical).toBeLessThan(1.1);
+  });
+  it('calls ratings too close within the typical error of their difference', () => {
+    const r = (elo: number) => ({ elo, margin: 30 });
+    expect(tooClose(r(1000), r(1042))).toBe(true); expect(tooClose(r(1043), r(1000))).toBe(false);
+    expect(tooClose(r(1084), r(1000), 2)).toBe(true); expect(tooClose(r(1000), r(1085), 2)).toBe(false);
   });
   it('shares places between robots too close to tell apart', () => {
     const r = (elo: number, settled = true, margin = 40) => ({ elo, margin, settled });

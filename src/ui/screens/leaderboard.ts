@@ -22,7 +22,7 @@ function table(board: RankedRobot[], met: Matchups): HTMLElement {
   const head = (...kids: Parameters<typeof h>[2][]) => h('th', { scope: 'col' }, kids);
   return h('div', { class: 'scroll', tabindex: 0, role: 'region', 'aria-label': 'Rankings' }, h('table', { class: 'ranks' },
     h('thead', {}, h('tr', {}, head('Rank'), head('Robot'), head('Brain'),
-      head('Elo ', info('About Elo', 'After its first ranked fight, a robot goes on fighting by itself until its Elo is reliable and its rank can be calculated. ± is the typical error. Robots too close to tell apart share a rank. New training starts this again.')),
+      head('Elo ', info('About Elo', 'After its first ranked fight, a robot goes on fighting by itself until its Elo is reliable and its rank can be calculated. ± is the typical error. Robots too close to tell apart share a rank, even if one won more of their fights against each other: every opponent counts. Neighbours that are this close go on fighting each other for a while. New training starts this again.')),
       head('Record (W–L–D)'), head('Latest ', info('About the circles', CIRCLES)), head('Toughest rival ', info('About toughest rivals', 'The opponent that has taken the most points from it. A loss counts as one point, a draw as half.')), h('td', {}))),
     h('tbody', {}, board.map(r => {
       const worst = toughest(met, r.id), rival = worst && board.find(x => x.id === worst.id);

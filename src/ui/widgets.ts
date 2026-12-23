@@ -50,7 +50,7 @@ export function steps(r: Pick<RobotRecord, 'id' | 'name'>, way: Way, on?: Step):
 /** How far the server is with the fights that give a robot its rank. */
 export function settling(r: OnlineRobot): HTMLElement {
   const pct = Math.round(r.progress * 100);
-  return h('div', { class: 'settling', ...tip('It fights on by itself until its rating is reliable, which takes about 100 fights.') },
+  return h('div', { class: 'settling', ...tip('It fights on by itself until its rating is reliable, which takes about 350 fights.') },
     h('div', { class: 'bar', role: 'progressbar', 'aria-label': `Calculating the rank of ${r.name}`, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct }, h('i', { style: `width:${Math.max(3, pct)}%` })), h('small', {}, `Calculating rank, ${r.matches} ${r.matches === 1 ? 'fight' : 'fights'}`));
 }
 /** Wins, losses and draws as one bar. The numbers belong next to it, so it says nothing to screen readers. */

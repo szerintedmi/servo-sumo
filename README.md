@@ -111,8 +111,8 @@ bun kit/main.ts                 # the same commands from source, against the ser
 - There is one, on the server, and every ranked fight counts for it. Friendly fights run in the browser against any robot and never count.
 - A ranked fight sends the robot along as it is in the garage. The server checks it, picks the opponent and seed, runs the
   fight, and stores the result with both ratings. The browser gets the fighters and the seed and shows the same fight.
-- After that the server runs fights by itself (`server/league.ts`) until the rating is reliable: a typical error of ±40, about 100
-  fights. They wait for everything players do and use a third of a core. New training starts this again.
+- After that the server runs fights by itself (`server/league.ts`) until the rating is reliable: a typical error of ±25 or 600
+  fights, and up to 10 fights against everyone else who is settled (`RATING` in `server/limits.ts`). That takes about 350 fights. They wait for everything players do and use a third of a core. New training starts this again.
 - `/api/matchups` has everyone's results against everyone, for the current versions. The grid (`#/leaderboard/grid`) and "Toughest
   rival" in the ranking come from it, and so do `matchups` and `toughest_rival` for agents (`src/core/matchups.ts`). The ranking lists the top 100; a robot's page (`#/robot/<id>`) uses `/api/profile/<id>`, which
   works for all of them.

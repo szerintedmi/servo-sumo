@@ -91,6 +91,9 @@ CREATE TABLE trainings (
 -- brain can be the JSON null: a robot from the website that was never trained.
 ALTER TABLE garage ADD COLUMN rev TEXT NOT NULL DEFAULT '';
 UPDATE garage SET rev = lower(hex(randomblob(16)));
+`, `
+-- Counted before every fight in the background.
+CREATE INDEX fights_glitch ON fights(game, a_version, b_version) WHERE reason = 'glitch';
 `];
 
 export function openDb(path: string): Database {

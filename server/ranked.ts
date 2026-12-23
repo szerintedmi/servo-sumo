@@ -191,7 +191,7 @@ export class Ranked {
     const field = this.eligible(list.filter(r => r.active)), able = new Set(field.map(r => at.get(r.id)!)), least = meetings(field.length - 1);
     // Only settled opponents have to be met: a newcomer meets everyone itself. Who is settled stays so while the rating is
     // sure enough, also when the number goes up because somebody left. `rate` makes up for what they miss.
-    const missing = (i: number) => able.has(i) && [...able].some(j => j !== i && settled[j] && (!list[j].player_id || list[j].player_id !== list[i].player_id) && unmet(pairs.get(`${list[i].id} ${list[j].id}`), least));
+    const missing = (i: number) => least > 0 && able.has(i) && [...able].some(j => j !== i && settled[j] && (!list[j].player_id || list[j].player_id !== list[i].player_id) && unmet(pairs.get(`${list[i].id} ${list[j].id}`), least));
     // One after another, so that of two that settle together the second still waits for their fights.
     for (const i of list.map((_, i) => i).sort((a, b) => counted[a] - counted[b])) settled[i] = +((fits[i].margin <= RATING.margin || counted[i] >= RATING.most) && (!!settled[i] || !missing(i)));
     this.db.transaction(() => fits.forEach(({ elo, margin }, i) => {
@@ -216,6 +216,8 @@ export class Ranked {
     // Whoever may not have these fights is no opponent in them either.
     const sound = this.eligible(field), least = meetings(sound.length - 1), queue = sound.sort((a, b) => a.settled - b.settled || (tries.get(a.id) ?? 0) - (tries.get(b.id) ?? 0));
     for (const me of queue) {
+      // Settled robots come last and only make up for meetings. With this many robots there are none to make up for.
+      if (me.settled && !least) break;
       // Nobody can lift one of their robots with another.
       const foes = sound.filter(r => r.id !== me.id && (!r.player_id || r.player_id !== me.player_id) && !hopeless(pairs.get(`${me.id} ${r.id}`)));
       const due = foes.filter(r => unmet(pairs.get(`${me.id} ${r.id}`), least)), choice = due.length || me.settled ? due : foes;

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import type { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -862,6 +862,10 @@ describe('agents at /mcp', () => {
 });
 
 describe('background fights', () => {
+  // Most tests are about what comes before the fights between close neighbours.
+  const { direct } = RATING;
+  beforeEach(() => { RATING.direct = 0; });
+  afterEach(() => { RATING.direct = direct; });
   const retrained = (by: number) => ({ ...file(), brain: { ...file().brain, theta: file().brain.theta.map((x: number) => x + by) } });
   const row = (id: string) => db.query('SELECT * FROM robots WHERE id = ?').get(id) as any;
   /** Robots as strong as their place among the built-in robots, with luck. */
@@ -1004,6 +1008,62 @@ describe('background fights', () => {
     ranked['rerate'](); expect(ranks([a, b]).reduce((x, y) => x + y)).toBe(1);
     expect(await settle()).toBe(RATING.each);
     expect(ranked.matchups().pairs).toHaveLength(3); expect(ranks(ids)).toEqual([1, 1, 1]);
+  });
+  /** Two close robots and one far below, all settled and with their meetings done. `wins`: whether the first one wins its nth fight. */
+  function rivals(wins: (n: number) => boolean) {
+    RATING.direct = direct;
+    const ids = crowd(3);
+    db.run("UPDATE robots SET prior = 500, elo = 500 WHERE id = 'c2'");
+    db.run("UPDATE versions SET design = json_set(design, '$.who', robot_id) WHERE robot_id IN ('c0', 'c1', 'c2')");
+    everyone(ids, RATING.each);
+    let n = 0;
+    ranked['physics'] = { weigh: async () => 3, fight: async f => {
+      const who = f.map(x => (x.design as any).who);
+      expect([...who].sort()).toEqual(['c0', 'c1']);
+      return { ...result, winner: who.indexOf(wins(n++) ? 'c0' : 'c1') as 0 | 1 };
+    } };
+    return ids;
+  }
+  test('go on between neighbours that are too close, until one is clearly ahead', async () => {
+    const ids = rivals(() => true), n = await settle(), [a, b] = ids.map(row);
+    expect(n).toBeGreaterThan(5); expect(n).toBeLessThan(direct - RATING.each);
+    expect(a.elo - b.elo).toBeGreaterThan(RATING.apart * Math.hypot(a.margin, b.margin));
+    expect(ranks(ids)).toEqual([1, 1, 1]);
+    expect(ranked.board(null).map(r => r.rank)).toEqual([1, 2, 3]);
+  });
+  test('leave neighbours tied that stay even after many fights', async () => {
+    rivals(n => n % 2 === 0);
+    expect(await settle()).toBe(direct - RATING.each);
+    expect(ranked.board(null).map(r => r.rank)).toEqual([1, 1, 3]);
+  });
+  test('only have neighbours fight that the leaderboard shows next to each other', async () => {
+    RATING.direct = direct;
+    const ids = crowd(101), fought: string[][] = [];
+    // All equal, and no meetings to make up for. The last has the fewest fights, so it comes first in the queue.
+    const { meetings } = RATING; RATING.meetings = 0;
+    try {
+      db.run('UPDATE robots SET settled = 1 WHERE ready = 1');
+      for (const id of ids.slice(0, 100)) meet(id, id === 'c0' ? 'c1' : 'c0', 2);
+      db.run('UPDATE robots SET prior = 1000, elo = 1000, spread = 0.001, margin = 0.001 WHERE ready = 1');
+      const shown = ranked.board(null).map(r => r.id);
+      expect(shown).toHaveLength(100);
+      // The second may not fight, so the first has nobody, and the next two are the highest pair.
+      ranked['failed'].set(row(shown[1]).version_id, 3);
+      const quiet = ranked['quietFight'].bind(ranked);
+      ranked['quietFight'] = async (a, b) => { fought.push([a.id, b.id]); await quiet(a, b); };
+      expect(await ranked.rate()).toBe(true);
+      expect(fought).toEqual([ranked.board(null).map(r => r.id).slice(2, 4)]);
+      // With only the last one shown and the one below it able to fight, there is nobody to fight.
+      for (const id of shown.slice(0, 99)) ranked['failed'].set(row(id).version_id, 3);
+      expect(await ranked.rate()).toBe(false);
+    } finally { RATING.meetings = meetings; }
+  });
+  test('help a newcomer before neighbours that are too close', async () => {
+    const ids = rivals(() => true);
+    ranked['physics'] = { weigh: async () => 3, fight: async () => result };
+    ranked['store']('new', null, 'new', file(), 1000);
+    expect(await ranked.rate()).toBe(true);
+    expect(row('new').matches).toBe(1); expect(ranks(ids)).toEqual([1, 1, 1]);
   });
   test('add up to what every robot did against each other, also while a rating settles', async () => {
     lifelike();

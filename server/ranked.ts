@@ -3,7 +3,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type { Outcome } from '../src/core/arena.ts';
 import { trained } from '../src/core/brains.ts';
 import { type Design, validateDesign } from '../src/core/design.ts';
-import { expectedScore, fitRatings, places, START_ELO } from '../src/core/elo.ts';
+import { expectedScore, fitRatings, places, START_ELO, tooClose } from '../src/core/elo.ts';
 import { HOUSE } from '../src/core/house.ts';
 import type { Fighter } from '../src/core/match.ts';
 import { matchups, type Results, toughest } from '../src/core/matchups.ts';
@@ -20,6 +20,8 @@ export class Refused extends Error { constructor(public status: number, message:
 const DAY = 86_400_000;
 /** How far off a first rating may be, and how much new training may change one. */
 const SPREAD = 300, RETRAINED = 150;
+/** How many robots the ranking lists, and in what order. Equal ratings need one too, so that everyone means the same neighbours. */
+const LISTED = 100, BEST_FIRST = 'ORDER BY r.elo DESC, r.id';
 
 /** How far a rating is on its way to being settled, from 0 to just under 1. What is known grows with 1 / margin². */
 function progress({ margin, matches }: { margin: number; matches: number }): number {
@@ -206,12 +208,13 @@ export class Ranked {
    * Runs one fight for the robot that needs it most, behind everything players wait for. False if there is nobody left to help.
    * First it meets everyone a few times, as a rating can't tell who has trouble with whom. After that, those it has met
    * least and that are near its rating, as the others would tell us little. With every rating settled, pairs that still
-   * have not met often enough do so, for instance because one of them could not fight for a while.
+   * have not met often enough do so, for instance because one of them could not fight for a while. Last come neighbours in
+   * the ranking that are too close to tell apart.
    */
   async rate(): Promise<boolean> {
     const pairs = this.rerate();
     type Entry = Row & { born: number };
-    const field = this.db.query('SELECT r.*, v.created_at AS born FROM robots r JOIN versions v ON v.id = r.version_id WHERE r.ready = 1 AND r.retired = 0').all() as Entry[];
+    const field = this.db.query(`SELECT r.*, v.created_at AS born FROM robots r JOIN versions v ON v.id = r.version_id WHERE r.ready = 1 AND r.retired = 0 ${BEST_FIRST}`).all() as Entry[];
     const tries = new Map<string, number>();
     for (const [k, p] of pairs) { const [id] = k.split(' '); tries.set(id, (tries.get(id) ?? 0) + p.tries); }
     // Whoever may not have these fights is no opponent in them either.
@@ -223,15 +226,34 @@ export class Ranked {
       const due = foes.filter(r => unmet(pairs.get(`${me.id} ${r.id}`), least)), choice = due.length || me.settled ? due : foes;
       if (!choice.length) continue;
       const worth = (r: Entry) => { const p = expectedScore(me.elo, r.elo); return p * (1 - p) / (1 + (pairs.get(`${me.id} ${r.id}`)?.tries ?? 0)) * (1 + Math.random() / 10); };
-      const foe = choice.map(r => ({ r, w: worth(r) })).reduce((a, b) => (b.w > a.w ? b : a)).r, seed = randomInt(2 ** 31), sides = randomInt(2) ? [me, foe] : [foe, me];
-      try {
-        const o = await this.physics.fight([this.version(sides[0].version_id)!, this.version(sides[1].version_id)!], seed, true);
-        this.recordQuiet(sides, seed, o);
-        for (const r of sides) this.failed.delete(r.version_id);
-      } catch (e) { for (const r of sides) this.failed.set(r.version_id, (this.failed.get(r.version_id) ?? 0) + 1); throw e; }
+      const foe = choice.map(r => ({ r, w: worth(r) })).reduce((a, b) => (b.w > a.w ? b : a)).r;
+      await this.quietFight(me, foe);
       return true;
     }
-    return false;
+    const tie = this.tie(field.slice(0, LISTED), new Set(sound.map(r => r.id)), pairs);
+    if (tie) await this.quietFight(...tie);
+    return !!tie;
+  }
+  /**
+   * The highest neighbours in the ranking that need more fights against each other. Their ratings can stay too close after
+   * hundreds of fights that they nearly always win, while an even fight tells the most. `list`: the ranking as everyone sees
+   * it. `able`: who may have these fights. Those next to a robot that may not don't fight past it.
+   */
+  private tie(list: Row[], able: Set<string>, pairs: Map<string, Meetings>): [Row, Row] | null {
+    for (let i = 1; i < list.length; i++) {
+      const a = list[i - 1], b = list[i];
+      if ([a, b].every(r => r.settled && able.has(r.id)) && tooClose(a, b, RATING.apart) && unmet(pairs.get(`${a.id} ${b.id}`), RATING.direct)) return [a, b];
+    }
+    return null;
+  }
+  /** One fight in the background, with the sides drawn by lot. */
+  private async quietFight(a: Row, b: Row) {
+    const seed = randomInt(2 ** 31), sides = randomInt(2) ? [a, b] : [b, a];
+    try {
+      const o = await this.physics.fight([this.version(sides[0].version_id)!, this.version(sides[1].version_id)!], seed, true);
+      this.recordQuiet(sides, seed, o);
+      for (const r of sides) this.failed.delete(r.version_id);
+    } catch (e) { for (const r of sides) this.failed.set(r.version_id, (this.failed.get(r.version_id) ?? 0) + 1); throw e; }
   }
   /** Whether the player had enough other versions in the day before this one. After a day it gets its turn anyway. */
   private tooMany(player: string, born: number) {
@@ -303,7 +325,7 @@ export class Ranked {
   /** All of a player's robots, those off the leaderboard last. */
   mine(player: string) { return (this.db.query(`${Ranked.ROBOT} WHERE r.player_id = ? ORDER BY r.retired, r.created_at`).all(player) as Record<string, unknown>[]).map(r => this.view(r, player)); }
   board(viewer: string | null) {
-    const list = this.db.query(`${Ranked.ROBOT} WHERE r.retired = 0 AND r.ready = 1 ORDER BY r.elo DESC LIMIT 100`).all() as Record<string, unknown>[];
+    const list = this.db.query(`${Ranked.ROBOT} WHERE r.retired = 0 AND r.ready = 1 ${BEST_FIRST} LIMIT ${LISTED}`).all() as Record<string, unknown>[];
     const place = places(list as unknown as { elo: number; margin: number; settled: boolean }[]);
     return list.map((r, i) => ({ ...this.view(r, viewer), rank: place[i], form: this.form(r.version_id as string) }));
   }
@@ -313,7 +335,7 @@ export class Ranked {
   profile(id: string, viewer: string | null) {
     const one = (where: string, ...p: string[]) => this.db.query(`${Ranked.ROBOT} WHERE r.retired = 0 AND r.ready = 1 AND ${where}`).all(...p) as Record<string, unknown>[], [r] = one('r.id = ?', id);
     if (!r) return null;
-    const field = this.db.query('SELECT id, elo, margin, settled FROM robots WHERE retired = 0 AND ready = 1 ORDER BY elo DESC').all() as { id: string; elo: number; margin: number; settled: boolean }[], at = field.findIndex(x => x.id === id);
+    const field = this.db.query('SELECT r.id, r.elo, r.margin, r.settled FROM robots r WHERE r.retired = 0 AND r.ready = 1 ' + BEST_FIRST).all() as { id: string; elo: number; margin: number; settled: boolean }[], at = field.findIndex(x => x.id === id);
     const { ids, pairs } = this.matchups(id), met = new Map(pairs.map(([a, b, won, drawn, lost]) => (ids[a] === id ? [ids[b], { won, drawn, lost }] : [ids[a], { won: lost, drawn, lost: won }])));
     return {
       robot: { ...this.view(r, viewer), rank: places(field)[at], form: this.form(r.version_id as string) }, place: at + 1, of: field.length,

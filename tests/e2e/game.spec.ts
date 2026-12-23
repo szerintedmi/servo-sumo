@@ -174,6 +174,8 @@ test('a robot too far down for the leaderboard still has its page and can be fou
   await expect(page.getByRole('heading', { name: 'Deep', level: 1 })).toBeVisible();
   await page.getByRole('link', { name: 'Friendly fight' }).click();
   await expect(page.locator('.corner').last()).toContainText('Deep');
+  // The page may still be asking for the board. An answer cut off by the end of the test would count as a failure.
+  await page.unrouteAll({ behavior: 'wait' });
 });
 
 test('a matchup can be chosen by tap and by keyboard, and stays in view', async ({ page }) => {

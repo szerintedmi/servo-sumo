@@ -403,6 +403,9 @@ test('a chain of parts that got too long can be shortened again', async ({ page 
   await expect(card(page, 'Ladder')).toContainText('chained too deep');
   await page.getByRole('link', { name: 'Build Ladder' }).click();
   await page.locator(`[data-path="${Array(9).fill('front').join('.')}"]`).click();
+  // Even with a wider font, as some systems have, no row may run under the 3D view.
+  expect(await page.locator('.tree').evaluate(t => { (t as HTMLElement).style.letterSpacing = '.06em'; const right = t.getBoundingClientRect().right; return Math.max(...[...t.querySelectorAll('button, button *')].map(x => x.getBoundingClientRect().right)) - right; })).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: 'test-results/chain.png' });
   await page.getByRole('button', { name: 'Remove frame' }).click();
   await expect(page.locator('.verdict')).not.toContainText('chained too deep');
 });

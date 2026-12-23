@@ -148,10 +148,12 @@ fieldset:disabled :is(label, input) { cursor: not-allowed; }
 
 .bench { display: grid; grid-template-columns: 14.5rem minmax(0, 1fr) 21rem; gap: 1.5rem; align-items: start; }
 .bench .stage { height: clamp(18rem, 100dvh - 19.5rem, 46rem); }
-.bench .list { display: grid; gap: .5rem; }
+.bench .list { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
 /* The robot stays in sight while the long lists scroll. */
 @media (min-width: 75.01rem) { .bench .view { position: sticky; top: 1rem; } }
 .tree ul ul { margin-left: .7rem; padding-left: .5rem; border-left: 3px solid var(--straw); }
+/* Long chains would otherwise run out of the column and under the 3D view. */
+.tree ul ul ul ul { margin-left: 0; padding-left: .15rem; }
 .tree button { display: grid; grid-template-columns: 1fr auto 1rem; column-gap: .4rem; align-items: baseline; width: 100%; padding: .25rem .6rem; border: 0; border-radius: 4px; background: none; text-align: left; cursor: pointer; }
 .tree button b { text-align: right; }
 .tree button small { color: var(--soft); text-align: center; }

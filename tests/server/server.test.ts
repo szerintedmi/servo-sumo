@@ -989,13 +989,21 @@ describe('background fights', () => {
   test('ask for fewer meetings with each the more opponents there are', () => {
     expect([1, 19, 40, 100, 400, 1000].map(meetings)).toEqual([10, 10, 10, 4, 1, 0]);
   });
-  test('help the newest first, never pit a player\'s robots against each other, and vary opponents', async () => {
+  test('help the newest first, and vary opponents', async () => {
     const v = await guest(); await fight(v); await fight(v, 'r2', file('Twin'));
     for (let i = 0; i < 20; i++) await ranked.rate();
-    const quiet = db.query('SELECT * FROM fights WHERE quiet = 1').all() as any[], own = (await mine(v)).map(r => r.id);
+    const quiet = db.query('SELECT * FROM fights WHERE quiet = 1').all() as any[];
     expect(quiet).toHaveLength(20);
-    expect(quiet.some(f => own.includes(f.a_robot) && own.includes(f.b_robot))).toBe(false);
     for (const h of trained) expect(row(h.id).matches).toBeGreaterThan(0);
+  });
+  test('have robots of the same player meet like any others', async () => {
+    const ids = crowd(3), [a, b, c] = ids;
+    db.run("UPDATE robots SET player_id = 'q' WHERE id IN (?, ?)", [a, b]);
+    meet(a, c, 10); meet(b, c, 10);
+    // The second of the two waits for their fights.
+    ranked['rerate'](); expect(ranks([a, b]).reduce((x, y) => x + y)).toBe(1);
+    expect(await settle()).toBe(RATING.each);
+    expect(ranked.matchups().pairs).toHaveLength(3); expect(ranks(ids)).toEqual([1, 1, 1]);
   });
   test('add up to what every robot did against each other, also while a rating settles', async () => {
     lifelike();

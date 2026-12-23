@@ -1,3 +1,4 @@
+import { store } from '../store/index.ts';
 import { cleanName, NAME_MAX } from '../store/transfer.ts';
 import { ask, fill, h, message, toast } from './dom.ts';
 import { type Me, online, type ProviderId } from './online.ts';
@@ -68,7 +69,7 @@ export async function signIn() {
     a.append(`Continue with ${PROVIDER[p]}`);
     return a;
   };
-  await ask('Sign in', [h('p', {}, me.player ? 'Your robots on the leaderboard come with you, and you can get back to them from any browser.' : 'New here? This creates your account. We only store your user id there, not your email address.'), me.providers.map(link)], [{ value: '', label: 'Cancel' }]);
+  await ask('Sign in', [h('p', {}, me.player ? 'Your robots come with you, and you can get back to them from any browser.' : 'New here? This creates your account. We only store your user id there, not your email address.'), me.providers.map(link)], [{ value: '', label: 'Cancel' }]);
 }
 /** Where the player was before leaving to sign in. Only for this tab, and only once. */
 export function returnTo(): string {
@@ -78,8 +79,9 @@ export function returnTo(): string {
 }
 async function signOut() {
   try { await online.signOut(); } catch (e) { toast(message(e), true); return; }
+  await store.leave();
   await refreshAccount();
-  toast('You are signed out.');
+  toast('You are signed out. Your robots are back when you sign in again.');
   dispatchEvent(new Event('account'));
 }
 

@@ -87,7 +87,14 @@ export function createApp({ db, ranked, physics, origin, keys, dist = 'dist', fe
     if (path.length === 1) switch (route) {
       case 'GET me': return json(profile(me));
       case 'PATCH me': { const p = same(), n = name((await body(req)).name); players.rename(p, n); return json(profile({ ...me!, name: n })); }
-      case 'DELETE me': players.forget(same()); return json({}, 200, { 'set-cookie': cookie(SID, '', 0) });
+      case 'DELETE me': {
+        // The page says which robots it has saved. Without that nobody promised to keep them.
+        const { garage: safe } = (req.body ? await body(req) : {}) as { garage?: Record<string, unknown> }, p = same();
+        if (safe !== undefined && (typeof safe !== 'object' || safe === null)) throw new Refused(400, 'The request is not readable.');
+        if (safe && !garage.covered(p, safe)) throw new Refused(409, 'Your garage has just changed. Nothing was deleted. Try again.');
+        players.forget(p);
+        return json({}, 200, { 'set-cookie': cookie(SID, '', 0) });
+      }
       case 'POST guest': {
         // The page took them for a newcomer. They should see whom they play as before anything happens in that name.
         if (me) throw other();
@@ -113,13 +120,28 @@ export function createApp({ db, ranked, physics, origin, keys, dist = 'dist', fe
       case 'POST logout': if (sid) players.signOut(sid); return json({}, 200, { 'set-cookie': cookie(SID, '', 0) });
       case 'GET board': return json(ranked.board(me?.id ?? null));
       case 'GET robots': return json(me ? ranked.mine(me.id) : []);
+      // The page takes this as the truth about who is playing, too: its copy of the garage belongs to that player.
+      case 'GET garage': return json(me ? { player: { id: me.id, guest: !players.linked(me.id).length }, robots: garage.list(me.id), training: garage.now(me.id) } : { player: null, robots: [], training: null });
       case 'GET fights': return json(ranked.recent(new URL(req.url).searchParams.get('robot')));
     }
     if (path.length === 2) switch (route) {
       case 'GET robots': { const f = ranked.fighter(id); if (!f) throw new Refused(404, 'This robot is no longer on the leaderboard.'); return json(f); }
+      case 'GET garage': return json(garage.copy(need(), id));
+      case 'PUT garage': {
+        const { robot, base } = await body(req), p = same();
+        if (!id || id.length > 64) throw new Refused(400, 'The request is not readable.');
+        return json(garage.save(p, id, base, JSON.stringify(robot)));
+      }
+      case 'DELETE garage': { const { base } = await body(req); garage.discard(same(), id, base); return json({}); }
       case 'DELETE apps': apps.remove(same(), id); return json({});
       case 'DELETE robots': ranked.retire(need(), id); return json({});
       case 'GET fights': { const r = ranked.replay(id); if (!r) throw new Refused(404, 'There is no such fight.'); return json(r); }
+    }
+    if (path.length === 3 && route === 'POST garage' && act === 'stop') {
+      const p = same();
+      // It may have finished just now, which is as good.
+      if (garage.busy(p) === id) garage.stop(p);
+      return json({});
     }
     // Here `id` is the robot's id in the player's garage, and the robot comes along as it is there now.
     if (path.length === 3 && route === 'POST robots' && act === 'fight') {

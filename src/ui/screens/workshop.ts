@@ -5,14 +5,14 @@ import { slotPose } from '../../core/fit.ts';
 import { loadPhysics } from '../../core/physics.ts';
 import type { Brain } from '../../core/policy.ts';
 import { RULES } from '../../core/rules.ts';
-import { store } from '../../store/index.ts';
+import { Elsewhere, store } from '../../store/index.ts';
 import { refitBrain } from '../../store/transfer.ts';
 import { ask, fill, h, message, segmented, toast } from '../dom.ts';
 import { heading } from '../portrait.ts';
 import { massProblem, motorsOf, PAINT, paintOf, SIZE_NAME, slotName, toughness, untrainedNote } from '../robot-info.ts';
-import type { Screen } from '../screen.ts';
+import { go, type Screen } from '../screen.ts';
 import { Dohyo, RobotMeshes, Stage } from '../stage.ts';
-import { missing, robotHeader, unusable } from '../widgets.ts';
+import { copyInstead, locked, missing, robotHeader, unusable } from '../widgets.ts';
 
 const join = (path: string, slot: string) => (path ? `${path}.${slot}` : slot);
 const parentOf = (path: string) => path.split('.').slice(0, -1).join('.');
@@ -33,6 +33,7 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
   const [mj, robot] = await Promise.all([loadPhysics(), store.robot(id)]);
   if (!robot || robot.owner !== 'me') throw missing();
   if (robot.unusable) throw unusable();
+  if (robot.training) throw locked(robot);
   let saved = robot, design: Design = structuredClone(robot.design), selected = '', mirror = true, history: Design[] = [];
   const paint = PAINT[paintOf(robot.id)];
   const changed = () => JSON.stringify(design) !== JSON.stringify(saved.design);
@@ -187,17 +188,25 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
     undo.disabled = !history.length;
     save.disabled = !changed();
   }
-  async function saveNow() {
+  async function saveNow(leaving = false) {
     save.disabled = true;
+    let brain = saved.brain;
     try {
       // Fit the saved brain, not a previously fitted one, so undoing an edit also brings its training back.
       const now = await store.robot(saved.id);
-      if (!now) throw missing();
-      const note = now.brain && brainNote(now.brain);
-      saved = await store.update(saved.id, { design, brain: now.brain && refitBrain(now.brain, design) });
+      if (!now) throw new Elsewhere(`${saved.name} has been deleted elsewhere, by your agent or in another window.`);
+      // If it was rebuilt elsewhere, that training belongs to the other build, and saving is about to be refused.
+      if (JSON.stringify(now.design) === JSON.stringify(saved.design)) brain = now.brain;
+      const note = brain && brainNote(brain);
+      saved = await store.update(saved.id, { design, brain: brain && refitBrain(brain, design) }, { design: saved.design, brain });
       history = [];
       toast(`Saved ${saved.name}.${note ? ` ${note}` : ''}`);
-    } catch (e) { toast(`Could not save. ${message(e)}`, true); }
+    } catch (e) {
+      try {
+        const copy = e instanceof Elsewhere ? await copyInstead(e, { name: saved.name, design, brain: brain && refitBrain(brain, design) }) : null;
+        if (copy) { saved = copy; history = []; if (!leaving) go(`#/build/${copy.id}`); } else if (!(e instanceof Elsewhere)) throw e;
+      } catch (x) { toast(`Could not save. ${message(x)}`, true); }
+    }
     render();
   }
   render();
@@ -214,7 +223,7 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
     async canLeave() {
       if (!changed()) return true;
       const v = await ask('Save your changes?', h('p', {}, `${saved.name} has changes you have not saved.`), [{ value: '', label: 'Stay here' }, { value: 'drop', label: 'Discard changes' }, { value: 'save', label: 'Save', kind: 'main' }]);
-      if (v === 'save') { await saveNow(); return !changed(); }
+      if (v === 'save') { await saveNow(true); return !changed(); }
       return v === 'drop';
     },
     dispose() { clearOutline(); clearSlots(); plus.dispose(); outlineMat.dispose(); meshes?.dispose(); arena?.dispose(); floor.dispose(); stage.dispose(); meshes = null; arena = null; },

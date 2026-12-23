@@ -1,3 +1,4 @@
+import { store } from '../store/index.ts';
 import { needPlayer } from './account.ts';
 import { ask, h, message, toast } from './dom.ts';
 import { online } from './online.ts';
@@ -26,6 +27,8 @@ export async function connectAgent() {
   try {
     const player = await needPlayer();
     if (!player) return;
+    // The agent should find the robots made here so far.
+    await store.robots();
     const { key } = await online.agentKey(player);
     await ask('Give this to your agent', [handout(`${hello} My key is ${key}`), h('p', { class: 'quiet' }, 'The key is shown only now. Keep it to yourself. Any earlier key stops working.')], [{ value: 'ok', label: 'Done', kind: 'main' }]);
   } catch (e) { toast(message(e), true); }

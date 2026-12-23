@@ -7,14 +7,14 @@ import { AUTO_BASICS, type Drill, DRILL_ES, Trainer } from '../../core/training.
 import { browserPool } from '../../workers/browser-pool.ts';
 import { Rng } from '../../core/rng.ts';
 import type { WorkerPool } from '../../workers/protocol.ts';
-import { type RobotRecord, store } from '../../store/index.ts';
+import { Elsewhere, type RobotRecord, store } from '../../store/index.ts';
 import { ScoreChart } from '../chart.ts';
 import { ask, fill, h, message, segmented, toast } from '../dom.ts';
 import { fighter, fittedBrain, newSeed, PAINT, paintOf, paintPair, problems, untrainedNote } from '../robot-info.ts';
-import type { Screen } from '../screen.ts';
+import { go, type Screen } from '../screen.ts';
 import { type Snapshot, Snapshots } from '../timeline.ts';
 import { Dohyo, disposeTree, RobotMeshes, Stage } from '../stage.ts';
-import { missing, robotHeader, unusable } from '../widgets.ts';
+import { copyInstead, locked, missing, robotHeader, unusable } from '../widgets.ts';
 
 type Lesson = Drill | 'auto';
 type Effort = 'quiet' | 'normal' | 'full';
@@ -31,6 +31,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   const [mj, all] = await Promise.all([loadPhysics(), store.robots()]), found = all.find(r => r.id === id);
   if (!found || found.owner !== 'me') throw missing();
   if (found.unusable) throw unusable();
+  if (found.training) throw locked(found);
   let robot = found;
   const bad = problems(mj, robot.design), others = all.filter(r => r.id !== robot.id && !problems(mj, r.design).length);
   const trainedHouse = others.filter(r => r.owner === 'house' && r.brain);
@@ -184,12 +185,15 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   /** Moves what the running lesson has learned into `work`. */
   function bank(r: NonNullable<typeof run>) { if (r.trainer?.generation) work = r.trainer.result(); r.trainer = null; if (!closed) { remember(work.theta); drawTimeline(); } }
   async function stop() { const r = run; if (!r) return; r.stopped = true; r.pool.dispose(); await r.done; }
-  async function keep() {
+  async function keep(leaving = false) {
     await stop();
     try {
-      robot = await store.update(robot.id, { brain: work });
+      robot = await store.update(robot.id, { brain: work }, robot);
       toast(`Saved. ${robot.name} has trained for ${work.generations} rounds.`); renderPartners(); gained = 0; savedAt = total;
-    } catch (e) { toast(`Could not save. ${message(e)}`, true); }
+    } catch (e) {
+      const copy = e instanceof Elsewhere ? await copyInstead(e, { name: robot.name, design: robot.design, brain: work }) : null;
+      if (copy) { gained = 0; if (!leaving) go(`#/train/${copy.id}`); } else if (!(e instanceof Elsewhere)) toast(`Could not save. ${message(e)}`, true);
+    }
     render();
   }
   async function discard() {
@@ -272,7 +276,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     async canLeave() {
       if (!gained) return true;
       const v = await ask('Save the training?', h('p', {}, `${robot.name} has learned something new that is not saved.`), [{ value: '', label: 'Stay here' }, { value: 'drop', label: 'Discard it' }, { value: 'save', label: 'Save', kind: 'main' }]);
-      if (v === 'save') { await keep(); return gained === 0; }
+      if (v === 'save') { await keep(true); return gained === 0; }
       return v === 'drop';
     },
     dispose() { closed = true; void stop(); endDemo(); chart.dispose(); floor.dispose(); disposeTree(mark); stage.dispose(); },

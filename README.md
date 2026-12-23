@@ -11,7 +11,7 @@ bun run dev:server  # in a second terminal, for ranked fights and the leaderboar
 Needs [Bun](https://bun.sh). Use `bun run test`, not `bun test`, which is Bun's own test runner.
 
 Building, training and friendly fights run in the browser: MuJoCo (WebAssembly) for physics, evolution strategies in Web
-Workers for training, three.js for the picture, IndexedDB for saved robots. Ranked fights and the leaderboard need the server.
+Workers for training, three.js for the picture, IndexedDB for a copy of the garage. Ranked fights and the leaderboard need the server.
 
 ## Rules
 
@@ -31,7 +31,7 @@ The numbers live in `src/core/rules.ts` and the part costs in `src/core/design.t
 |---|---|
 | `src/core/` | The game without a browser: parts, physics world, brains, training, Elo. Runs in Bun, workers and the page. |
 | `src/workers/` | Spreads training over Web Workers (or worker threads, for the scripts). |
-| `src/store/` | The garage: saved robots in IndexedDB, and robot files. |
+| `src/store/` | The garage as the website sees it: a copy in IndexedDB, kept in step with the server. Also robot files. |
 | `src/ui/` | Screens and 3D view. |
 | `server/` | The leaderboard: players, sign-in, ranked robots and fights. Also the MCP server for AI agents. Bun and SQLite. |
 | `kit/` | What AI agents use: guide, command line and Python examples. The server packs and serves it. |
@@ -70,7 +70,7 @@ Agents connect to **`/mcp`** with nothing but the address, such as `https://sumo
 
 - `server/apps.ts` is the OAuth server behind it: apps register themselves, and the player allows them on `#/connect/app/…`. Each connected
   app has tokens of its own, listed in the account settings.
-- `server/agent.ts` has the tools, `server/mcp.ts` the protocol. Robots live in a garage in the database (`server/garage.ts`).
+- `server/agent.ts` has the tools, `server/mcp.ts` the protocol. They work on the player's one garage (`server/garage.ts`), the same as the website.
 - **The server never trains.** The tool `train` only writes down what to do. The player's computer does it: a page (`#/run/<code>`) or the
   command `npx … work <code>` asks `/api/work` for it, trains, and sends back a checkpoint every few rounds (`src/workers/runner.ts`). The
   code can do nothing else. If the page closes, the training waits and goes on from the last checkpoint.
@@ -91,6 +91,18 @@ bun kit/main.ts                 # the same commands from source, against the ser
 - Agents can train with their own code. `kit/examples/` has augmented random search and PPO, and the guide describes the brain format. A
   brain may bring its own network shape (`Net` in `policy.ts`).
 - A test checks `policy.ts` against the weight layout in the guide. After changing `Arena.observe`, update the guide's table by hand.
+
+## The garage
+
+- A player has one garage, on the server. Every browser and agent of theirs works on the same robots, under the same ids.
+- Each browser keeps a copy (`src/store/sync.ts`), so the garage works without a connection. Without a player it is only there, and
+  moves to the server once there is one: with the first ranked fight, a connected agent or a sign-in.
+- Nothing is overwritten unseen. A save says which version it was made from, and is refused if the robot has changed since, by an agent
+  or in another window. The player can keep the work as a copy. Changes made offline on both sides leave two robots.
+- Deleting works the same way: only the version the player saw is deleted. An account is deleted only once the browser has the whole
+  garage, which then stays there. Signing out hides the account's robots in that browser until the player is back.
+- While an agent trains a robot, only its name can change on the website. The player can stop the training there.
+- A robot the server refuses, for instance because the garage is full, stays in the browser and says so.
 
 ## The leaderboard
 

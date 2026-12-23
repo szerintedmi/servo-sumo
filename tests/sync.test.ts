@@ -16,7 +16,7 @@ class Server implements Remote {
   private reach() { if (!this.online) throw new Error('offline'); }
   /** What an agent or another browser does. */
   set(id: string, name: string, brain = brainOf(1), d = design) { this.robots.set(id, { name, design: d, brain, rev: `v${++this.n}`, createdAt: this.n }); }
-  async list(left?: string) { this.reach(); return { ...(left && { gone: this.gone.has(left) }), player: this.player, robots: this.player ? [...this.robots].map(([id, r]) => ({ id, rev: r.rev })) : [], training: this.training }; }
+  async list(left: string[]) { this.reach(); return { gone: left.filter(x => this.gone.has(x)), player: this.player, robots: this.player ? [...this.robots].map(([id, r]) => ({ id, rev: r.rev })) : [], training: this.training }; }
   async get(id: string) { this.reach(); if (this.broken === id) throw new Error('broken'); const r = this.robots.get(id); if (!r) throw status(404); return structuredClone(r); }
   async put(id: string, robot: string, base: string | null) {
     this.reach();
@@ -32,7 +32,7 @@ class Server implements Remote {
   async stop() { this.reach(); this.training = null; }
 }
 class Memory implements Local {
-  map = new Map<string, Saved>(); owner: Owner | null = null;
+  map = new Map<string, Saved>(); owner: Owner | null = null; leaving: string[] = [];
   async all() { return structuredClone([...this.map.values()]); }
   async put(...rs: Saved[]) { for (const r of rs) this.map.set(r.id, structuredClone(r)); }
   async delete(id: string) { this.map.delete(id); }
@@ -220,6 +220,28 @@ describe('who is playing', () => {
     expect(server.robots.size).toBe(0);
     server.player = acc; server.robots = theirs;
     expect((await store.robots()).map(x => x.id)).toEqual([r.id]);
+  });
+  test.each([undefined, 504])('a deletion without an answer (%s) is settled later, even after signing out offline', async code => {
+    server.player = { id: 'acc', guest: false };
+    await make('Bot');
+    await expect(store.release(async () => { server.online = false; throw code ? status(code) : new Error('lost'); })).rejects.toThrow();
+    await store.leave();
+    expect(await names()).toEqual([]);
+    // The server is back, but the request is still on its way.
+    server.online = true; server.player = null;
+    expect(await names()).toEqual([]);
+    server.gone.add('acc'); server.robots.clear();
+    expect(await names()).toEqual(['Bot']);
+  });
+  test('a robot deleted before the player changed is not offered to the next one', async () => {
+    server.player = { id: 'acc', guest: false };
+    const r = await make('Private');
+    await store.remove(r.id, r);
+    server.player = { id: 'other', guest: false };
+    for (const go of [() => store.update(r.id, { brain: brainOf(5) }, r), () => store.remove(r.id, r)]) {
+      const e = await go().catch(e => e);
+      expect(e).not.toBeInstanceOf(Elsewhere); expect(e.message).toMatch(/Someone else is playing/);
+    }
   });
   test('work on a robot never ends up with someone who signed in meanwhile', async () => {
     server.player = { id: 'acc', guest: false };

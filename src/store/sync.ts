@@ -4,8 +4,6 @@ import { Elsewhere, type RobotPatch, type RobotRecord, type RobotStore } from '.
 
 /** A robot as this browser keeps it. */
 export interface Saved extends RobotRecord {
-  /** Whose garage it is in. None: it was made before there was a player. */
-  player?: string | null;
   /** The server's version this one was made from. None: the server has never had it. */
   rev?: string | null;
   /** Changed since then. */
@@ -13,20 +11,21 @@ export interface Saved extends RobotRecord {
   /** Deleted here, and the server does not know yet. */
   deleted?: boolean;
 }
-/** `leaving`: their account was to be deleted, and the answer has not come. */
-export interface Owner { id: string; guest: boolean; leaving?: boolean }
+export interface Owner { id: string; guest: boolean }
 export interface Local {
   all(): Promise<Saved[]>;
   put(...rs: Saved[]): Promise<void>;
   delete(id: string): Promise<void>;
   /** Who was playing when the server was last reached. */
   owner: Owner | null;
+  /** Players whose account was to be deleted, without an answer. Kept, whoever plays next, until the server says they are gone or they are back. */
+  leaving: string[];
   alone<T>(fn: () => Promise<T>): Promise<T>;
 }
 /** The garage on the server. Methods fail with a `status` if the server answered, and without one if it can't be reached. */
 export interface Remote {
-  /** `left`: a player who may have been deleted. `gone` tells whether they were. */
-  list(left?: string): Promise<{ gone?: boolean; player: Owner | null; robots: { id: string; rev: string }[]; training: { robot: string; round: number; of: number } | null }>;
+  /** `left`: players who may have been deleted. `gone`: those who were. */
+  list(left: string[]): Promise<{ gone: string[]; player: Owner | null; robots: { id: string; rev: string }[]; training: { robot: string; round: number; of: number } | null }>;
   get(id: string): Promise<Pick<RobotRecord, 'name' | 'design' | 'brain' | 'createdAt'> & { rev: string }>;
   put(id: string, robot: string, base: string | null, player: string): Promise<{ rev: string }>;
   remove(id: string, base: string, player: string): Promise<unknown>;
@@ -75,10 +74,11 @@ export class SyncedStore implements RobotStore {
   async robot(id: string) { return (await this.robots()).find(r => r.id === id) ?? null; }
 
   private elsewhere(name: string, what: 'changed' | 'deleted') { return new Elsewhere(`${name} has been ${what} elsewhere, by your agent or in another window.`, this.local.owner?.id ?? null); }
-  /** The robot in the garage of whoever is playing. None if it was deleted. Throws if it belongs to another player. */
-  private async own(id: string): Promise<Saved | undefined> {
+  /** The robot in the garage of whoever is playing. None if it was deleted. Throws if it belongs to another player. `player`: whose it was when the page read it, which is all there is to go by once it is deleted. */
+  private async own(id: string, player: string | null | undefined): Promise<Saved | undefined> {
     const r = (await this.local.all()).find(r => r.id === id);
-    if (r && (r.player ?? null) !== (this.local.owner?.id ?? null)) throw foreign();
+    const whose = r ? r.player ?? null : player;
+    if (whose !== undefined && whose !== (this.local.owner?.id ?? null)) throw foreign();
     return r?.deleted ? undefined : r;
   }
 
@@ -93,13 +93,13 @@ export class SyncedStore implements RobotStore {
     });
   }
 
-  async update(id: string, patch: RobotPatch, was?: Pick<RobotRecord, 'design' | 'brain'>): Promise<RobotRecord> {
+  async update(id: string, patch: RobotPatch, was?: Pick<RobotRecord, 'design' | 'brain' | 'player'>): Promise<RobotRecord> {
     return this.local.alone(async () => {
       let name = (await this.mine()).find(r => r.id === id)?.name ?? 'This robot';
       // An agent can get in between looking and saving. Then look again.
       for (let i = 0; ; i++) {
         await this.sync();
-        const old = await this.own(id), now = old && readable(old);
+        const old = await this.own(id, was?.player), now = old && readable(old);
         if (!old || !now) throw this.elsewhere(name, 'deleted');
         name = old.name;
         if (was && (!equal(now.design, was.design) || (patch.brain !== undefined && !equal(now.brain, was.brain)))) throw this.elsewhere(name, 'changed');
@@ -115,10 +115,10 @@ export class SyncedStore implements RobotStore {
     });
   }
 
-  async remove(id: string, was: Pick<RobotRecord, 'name' | 'design' | 'brain'>) {
+  async remove(id: string, was: Pick<RobotRecord, 'name' | 'design' | 'brain' | 'player'>) {
     await this.local.alone(async () => {
       await this.sync();
-      const r = await this.own(id);
+      const r = await this.own(id, was.player);
       if (!r) return;
       const now = readable(r);
       if (now.name !== was.name || !equal(now.design, was.design) || !equal(now.brain, was.brain)) throw this.elsewhere(was.name, 'changed');
@@ -133,27 +133,22 @@ export class SyncedStore implements RobotStore {
     });
   }
   async stop(id: string) { const me = this.local.owner; if (me) await this.remote.stop(id, me.id); }
-  async leave() {
-    await this.local.alone(async () => {
-      const me = this.local.owner;
-      if (me?.leaving && await this.remote.list(me.id).then(v => v.gone, () => false)) await this.disown(me.id);
-      this.local.owner = null; this.training = null;
-    });
-  }
+  async leave() { await this.local.alone(async () => { this.local.owner = null; this.training = null; }); }
   async release(forget: (safe: Record<string, string>) => Promise<unknown>) {
     await this.local.alone(async () => {
       await this.sync(true);
-      const { player, robots } = await this.remote.list(), here = await this.local.all();
+      const { player, robots } = await this.remote.list([]), here = await this.local.all();
       if (!player || player.id !== this.local.owner?.id) throw new Error('You are signed in as someone else now.');
       if (!robots.every(r => here.some(x => x.id === r.id && x.player === player.id && x.rev === r.rev && !x.deleted))) throw new Error('Your garage has just changed. Try again.');
-      this.local.owner = { ...player, leaving: true };
+      const others = this.local.leaving.filter(x => x !== player.id);
+      this.local.leaving = [...others, player.id];
       try { await forget(Object.fromEntries(robots.map(r => [r.id, r.rev]))); } catch (e) {
-        // Without an answer it may have happened. The next time the server is reached will tell.
-        if (statusOf(e) !== undefined) this.local.owner = player;
+        // Without an answer from the server itself it may have happened. The next time it is reached will tell.
+        if ((statusOf(e) ?? 500) < 500) this.local.leaving = others;
         throw e;
       }
       await this.disown(player.id);
-      this.local.owner = null; this.training = null;
+      this.local.leaving = others; this.local.owner = null; this.training = null;
     });
   }
   private async disown(player: string | undefined) {
@@ -180,10 +175,11 @@ export class SyncedStore implements RobotStore {
   private async sync(strict = false): Promise<void> {
     this.training = null;
     try {
-      const before = this.local.owner, { player, robots, training, gone } = await this.remote.list(before?.leaving ? before.id : undefined);
+      const before = this.local.owner, { player, robots, training, gone } = await this.remote.list(this.local.leaving);
+      for (const id of gone) await this.disown(id);
+      this.local.leaving = this.local.leaving.filter(id => !gone.includes(id) && id !== player?.id);
       // A guest who is gone has signed in to an account, or can never come back. The robots stay with whoever is here now.
-      // Of an account that was to be deleted the server knows whether it was. If not, its robots wait for it, as after signing out.
-      if (before && (before.leaving ? gone : before.guest) && before.id !== player?.id) await this.disown(before.id);
+      if (before?.guest && before.id !== player?.id) await this.disown(before.id);
       this.local.owner = player; this.training = training;
       if (!player) return;
       const there = new Map(robots.map(r => [r.id, r.rev])), here = (await this.local.all()).filter(r => !r.player || r.player === player.id).sort((a, b) => a.createdAt - b.createdAt);

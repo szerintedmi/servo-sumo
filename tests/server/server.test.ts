@@ -602,7 +602,7 @@ describe('agents at /mcp', () => {
   test('the website and agents share one garage', async () => {
     const v = await guest(), { access_token: key } = await connect(v), put = (id: string, robot: unknown, base: string | null) => v.json('PUT', `/api/garage/${id}`, { robot, base });
     const list = async () => (await v.json('GET', '/api/garage')).body, read = async (id: string) => (await v.json('GET', `/api/garage/${id}`)).body;
-    expect((await new Visitor().json('GET', '/api/garage')).body).toEqual({ player: null, robots: [], training: null });
+    expect((await new Visitor().json('GET', '/api/garage')).body).toEqual({ gone: [], player: null, robots: [], training: null });
     // From the website to the agent, trained or not.
     const { rev } = (await put('web-1', file('Webby'), null)).body;
     expect((await put('web-2', { ...file('Blank'), brain: null }, null)).status).toBe(200);
@@ -638,13 +638,13 @@ describe('agents at /mcp', () => {
     expect((await v.json('DELETE', '/api/garage/web-1', { base: null })).status).toBe(412);
     v.shows = null;
     // The account goes only if the page has everything. If the answer gets lost, the page can ask.
-    const gone = async (id: string) => (await w.json('GET', `/api/garage?left=${id}`)).body.gone, me = v.id();
-    expect(await gone(me)).toBe(false);
+    const gone = async (id: string) => (await w.json('GET', `/api/garage?left=${id},${w.id()}`)).body.gone, me = v.id();
+    expect(await gone(me)).toEqual([]);
     const safe = Object.fromEntries((await list()).robots.map((r: any) => [r.id, r.rev]));
     await tool(key, 'rename', { name: 'Weber', to: 'Late' });
     expect((await v.json('DELETE', '/api/me', { garage: safe })).status).toBe(409);
     expect((await v.json('DELETE', '/api/me', { garage: { ...safe, 'web-1': (await read('web-1')).rev } })).status).toBe(200);
-    expect(await gone(me)).toBe(true);
+    expect(await gone(me)).toEqual([me]);
   }, 20_000);
   /** A robot and a training that waits. Skips the tool's short wait for an open page. */
   async function waiting(key: string, name = 'Bot') {

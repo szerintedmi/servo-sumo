@@ -153,6 +153,8 @@ test('an agent\'s rename stops a deletion, and a switch of player keeps unsaved 
   await page.evaluate(() => localStorage.setItem('servo-sumo-owner', JSON.stringify({ ...JSON.parse(localStorage.getItem('servo-sumo-owner')!), guest: false })));
   await page.evaluate(async () => {
     const { player } = await (await fetch('/api/me')).json();
+    // The other tab also deletes the robot, so nothing here tells any more whose it was.
+    await new Promise<void>(ok => { const open = indexedDB.open('servo-sumo'); open.onsuccess = () => { const t = open.result.transaction('robots', 'readwrite'); t.objectStore('robots').clear(); t.oncomplete = () => { open.result.close(); ok(); }; }; });
     await fetch('/api/me', { method: 'DELETE', headers: { 'x-player': player.id } });
     await fetch('/api/guest', { method: 'POST', body: JSON.stringify({ name: 'Second' }) });
   });

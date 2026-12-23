@@ -2,7 +2,7 @@ import type { Local, Saved } from './sync.ts';
 
 const done = <T>(r: IDBRequest<T>) => new Promise<T>((ok, fail) => { r.onsuccess = () => ok(r.result); r.onerror = () => fail(r.error); });
 const committed = (t: IDBTransaction) => new Promise<void>((ok, fail) => { t.oncomplete = () => ok(); t.onabort = () => fail(t.error ?? new Error('Could not save.')); });
-const OWNER_KEY = 'servo-sumo-owner';
+const OWNER_KEY = 'servo-sumo-owner', LEAVING_KEY = 'servo-sumo-leaving';
 
 /** This browser's copy of the garage. */
 export class IdbLocal implements Local {
@@ -35,6 +35,8 @@ export class IdbLocal implements Local {
   }
   get owner() { return JSON.parse(localStorage.getItem(OWNER_KEY) ?? 'null') as Local['owner']; }
   set owner(o) { if (o) localStorage.setItem(OWNER_KEY, JSON.stringify(o)); else localStorage.removeItem(OWNER_KEY); }
+  get leaving() { return JSON.parse(localStorage.getItem(LEAVING_KEY) ?? '[]') as string[]; }
+  set leaving(ids) { if (ids.length) localStorage.setItem(LEAVING_KEY, JSON.stringify(ids)); else localStorage.removeItem(LEAVING_KEY); }
   /** Other tabs share the copy, so only one at a time may work on it. */
   alone<T>(fn: () => Promise<T>): Promise<T> { return navigator.locks.request('servo-sumo-garage', fn) as Promise<T>; }
 }

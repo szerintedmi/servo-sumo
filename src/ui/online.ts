@@ -42,7 +42,7 @@ async function call<T>(method: string, path: string, body?: unknown, player?: st
 const robotPath = (id: string) => `garage/${encodeURIComponent(id)}`;
 /** The garage must not keep the player waiting for long: this browser's copy will do. */
 const garage: Remote = {
-  list: left => call('GET', `garage${left ? `?left=${encodeURIComponent(left)}` : ''}`),
+  list: left => call('GET', `garage${left.length ? `?left=${left.map(encodeURIComponent).join()}` : ''}`),
   get: id => call('GET', robotPath(id)),
   put: (id, robot, base, player) => call('PUT', robotPath(id), { robot: JSON.parse(robot), base }, player, 8000),
   remove: (id, base, player) => call('DELETE', robotPath(id), { base }, player, 8000),

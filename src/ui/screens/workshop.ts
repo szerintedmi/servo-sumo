@@ -197,7 +197,7 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
       // If it was rebuilt elsewhere, that training belongs to the other build, and saving is about to be refused.
       if (now && JSON.stringify(now.design) === JSON.stringify(saved.design)) brain = now.brain;
       const note = brain && brainNote(brain);
-      saved = await store.update(saved.id, { design, brain: brain && refitBrain(brain, design) }, { design: saved.design, brain });
+      saved = await store.update(saved.id, { design, brain: brain && refitBrain(brain, design) }, { design: saved.design, brain, player: saved.player });
       history = [];
       toast(`Saved ${saved.name}.${note ? ` ${note}` : ''}`);
     } catch (e) {

@@ -1,5 +1,6 @@
 import type { Design } from '../core/design.ts';
 import type { Fighter } from '../core/match.ts';
+import { matchups, type Results, type Rival } from '../core/matchups.ts';
 import { exportRobot } from '../store/transfer.ts';
 import type { Remote } from '../store/sync.ts';
 import type { MatchRecord, ReplayData, RobotRecord } from '../store/types.ts';
@@ -21,19 +22,10 @@ export interface OnlineRobot {
   /** For the player's own robots: which robot in the garage it is. */
   source: string | null;
 }
-/** `form`: its latest results, oldest first. `rank`: shared by robots too close to tell apart, null while settling. */
-export type RankedRobot = OnlineRobot & { rank: number | null; form: ('win' | 'loss' | 'draw')[] };
-/** How a robot did against one other. */
-export interface Rival { id: string; name: string; won: number; drawn: number; lost: number }
+/** `form`: its latest results, oldest first. `rank`: shared by robots too close to tell apart, null while settling. `toughest`: the rival that took the most points from it, only if asked for. */
+export type RankedRobot = OnlineRobot & { rank: number | null; form: ('win' | 'loss' | 'draw')[]; toughest?: Rival | null };
 /** One robot, however far down the leaderboard. `place`: by Elo alone, so it has one while its rank is still being calculated. */
 export interface Profile { robot: RankedRobot; place: number; of: number; rivals: (OnlineRobot & Rival)[] }
-/** Everyone's results against everyone they met, by robot. */
-export type Matchups = Map<string, Map<string, Rival>>;
-/** The rival that cost a robot the most points: a loss is one, a draw half. */
-export function toughest(m: Matchups, id: string): Rival | null {
-  const cost = (r: Rival) => r.lost + r.drawn / 2, share = (r: Rival) => cost(r) / (r.won + r.drawn + r.lost);
-  return [...m.get(id)?.values() ?? []].filter(cost).sort((a, b) => cost(b) - cost(a) || share(b) - share(a))[0] ?? null;
-}
 export interface OnlineFight { match: MatchRecord; data: ReplayData | null }
 
 /** `status`: what the server answered. */
@@ -82,14 +74,7 @@ export const online = {
   forget: (player: string, garage: Record<string, string>) => call('DELETE', 'me', { garage }, player, 15_000),
   board: () => call<RankedRobot[]>('GET', 'board'),
   mine: () => call<OnlineRobot[]>('GET', 'robots'),
-  async matchups(): Promise<Matchups> {
-    const { ids, names, pairs } = await call<{ ids: string[]; names: string[]; pairs: [number, number, number, number, number][] }>('GET', 'matchups'), all: Matchups = new Map(ids.map(id => [id, new Map()]));
-    for (const [a, b, won, drawn, lost] of pairs) {
-      all.get(ids[a])!.set(ids[b], { id: ids[b], name: names[b], won, drawn, lost });
-      all.get(ids[b])!.set(ids[a], { id: ids[a], name: names[a], won: lost, drawn, lost: won });
-    }
-    return all;
-  },
+  matchups: async () => matchups(await call<Results>('GET', 'matchups')),
   profile: (id: string) => call<Profile>('GET', `profile/${encodeURIComponent(id)}`),
   /** The latest fights: everyone's, or all of one robot's. */
   fights: (robot?: string) => call<MatchRecord[]>('GET', `fights${robot ? `?robot=${encodeURIComponent(robot)}` : ''}`),

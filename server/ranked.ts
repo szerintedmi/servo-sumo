@@ -5,6 +5,7 @@ import { type Design, validateDesign } from '../src/core/design.ts';
 import { expectedScore, fitRatings, places, START_ELO } from '../src/core/elo.ts';
 import { HOUSE } from '../src/core/house.ts';
 import type { Fighter } from '../src/core/match.ts';
+import { matchups, type Results, toughest } from '../src/core/matchups.ts';
 import { robotXml } from '../src/core/mjcf.ts';
 import { adaptBrain, type Brain } from '../src/core/policy.ts';
 import { RULES } from '../src/core/rules.ts';
@@ -150,7 +151,7 @@ export class Ranked {
    * How everyone on the leaderboard did against each other, for the current versions only. `pairs` holds places in `ids` and
    * then a's wins, draws and losses; a pair comes once. Kept this short because there can be thousands. `robot`: only its pairs.
    */
-  matchups(robot: string | null = null): { ids: string[]; names: string[]; pairs: [number, number, number, number, number][] } {
+  matchups(robot: string | null = null): Results {
     const rows = this.db.query(`SELECT a.id AS a, b.id AS b, a.name AS an, b.name AS bn, sum(f.winner IS 0) AS won, sum(f.winner IS NULL) AS drawn, sum(f.winner IS 1) AS lost
       FROM robots a CROSS JOIN fights f ON f.a_version = a.version_id JOIN robots b ON b.id = f.b_robot AND b.version_id = f.b_version
       WHERE f.game = ? AND f.reason != 'glitch' AND a.ready = 1 AND a.retired = 0 AND b.ready = 1 AND b.retired = 0 ${robot === null ? '' : 'AND ? IN (a.id, b.id)'} GROUP BY a.id, b.id`).all(this.game, ...(robot === null ? [] : [robot])) as { a: string; b: string; an: string; bn: string; won: number; drawn: number; lost: number }[];
@@ -297,6 +298,8 @@ export class Ranked {
     const place = places(list as unknown as { elo: number; margin: number; settled: boolean }[]);
     return list.map((r, i) => ({ ...this.view(r, viewer), rank: place[i], form: this.form(r.version_id as string) }));
   }
+  /** The board with everyone's toughest rival, who may be too far down to be listed. Goes through all fights, so only for those who need it. */
+  ranking(viewer: string | null) { const met = matchups(this.matchups()); return this.board(viewer).map(r => ({ ...r, toughest: toughest(met, r.id) })); }
   /** One robot on the leaderboard, however far down, and all it has met. `place`: by Elo alone, which it has before its rank. */
   profile(id: string, viewer: string | null) {
     const one = (where: string, ...p: string[]) => this.db.query(`${Ranked.ROBOT} WHERE r.retired = 0 AND r.ready = 1 AND ${where}`).all(...p) as Record<string, unknown>[], [r] = one('r.id = ?', id);

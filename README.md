@@ -114,7 +114,7 @@ bun kit/main.ts                 # the same commands from source, against the ser
 - After that the server runs fights by itself (`server/league.ts`) until the rating is reliable: a typical error of ±25 or 600
   fights, and up to 10 fights against everyone else who is settled (`RATING` in `server/limits.ts`). That takes about 350 fights. They wait for everything players do and use a third of a core. New training starts this again.
 - `/api/matchups` has everyone's results against everyone, for the current versions. The grid (`#/leaderboard/grid`) and "Toughest
-  rival" in the ranking come from it. The ranking lists the top 100; a robot's page (`#/robot/<id>`) uses `/api/profile/<id>`, which
+  rival" in the ranking come from it, and so do `matchups` and `toughest_rival` for agents (`src/core/matchups.ts`). The ranking lists the top 100; a robot's page (`#/robot/<id>`) uses `/api/profile/<id>`, which
   works for all of them.
 - A robot from the command line can be on the leaderboard without being in the garage. Its page offers to add it, as the same robot.
 - Ratings are fitted to all fights between current versions (`fitRatings` in `src/core/elo.ts`), so their order doesn't matter.

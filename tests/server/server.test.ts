@@ -408,7 +408,7 @@ describe('agents', () => {
     const sumo = async (...args: string[]) => {
       const p = Bun.spawn([process.execPath, `${dir}/package/sumo.mjs`, ...args], { env: { ...process.env, SERVO_SUMO_DIR: `${dir}/home`, SERVO_SUMO_URL: server.url.href, SERVO_SUMO_KEY: '' }, stdout: 'pipe', stderr: 'pipe', stdin: 'pipe' });
       p.stdin.end();
-      const [out, err] = await Promise.all([p.stdout.text(), p.stderr.text()]);
+      const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
       return { out: out.startsWith('{') || out.startsWith('[') ? JSON.parse(out) : out, err, code: await p.exited };
     };
     try {
@@ -491,7 +491,7 @@ describe('agents at /mcp', () => {
     const v = await guest(), { client_id } = (await register(['http://localhost/callback', BACK])).body;
     const ask = async (more: Record<string, string>) => (await v.json('GET', `/api/authorize?${query(client_id, more)}`)).status;
     expect(await ask({ redirect_uri: 'http://localhost:5123/callback' })).toBe(200);
-    for (const bad of [{ redirect_uri: 'https://evil.test/' }, { redirect_uri: 'http://localhost:5123/other' }, { redirect_uri: 'http://127.0.0.1:5/callback' }, { redirect_uri: `${BACK}/x` }, { code_challenge_method: 'plain' }, { resource: 'https://other.test/mcp' }, { client_id: 'x' }]) expect(await ask(bad)).toBe(400);
+    for (const bad of [{ redirect_uri: 'https://evil.test/' }, { redirect_uri: 'http://localhost:5123/other' }, { redirect_uri: 'http://127.0.0.1:5/callback' }, { redirect_uri: `${BACK}/x` }, { code_challenge_method: 'plain' }, { resource: 'https://other.test/mcp' }, { client_id: 'x' }] as Record<string, string>[]) expect(await ask(bad)).toBe(400);
     const q = query(client_id);
     expect((await v.send('POST', '/api/authorize', { query: q, allow: true }, { origin: 'https://evil.test' })).status).toBe(403);
     expect((await new Visitor().json('POST', '/api/authorize', { query: q, allow: true })).status).toBe(401);
@@ -579,7 +579,13 @@ describe('agents at /mcp', () => {
     expect(entry).toMatchObject({ id: own.ranked_id, name: 'Iron Ann', won: 1 });
     expect(await active(v)).toEqual(['Iron Ann']);
     // One fight is not enough for a rank, and the agent gets to know that.
-    expect((await tool(key, 'ranking')).find((r: any) => r.mine)).toMatchObject({ rank: null, settled: false, margin: expect.any(Number) });
+    expect((await tool(key, 'ranking')).find((r: any) => r.mine)).toMatchObject({ rank: null, settled: false, margin: expect.any(Number), toughest_rival: null });
+    expect((await tool(key, 'ranking')).find((r: any) => r.id === f.opponent_id).toughest_rival).toEqual({ id: own.ranked_id, name: 'Iron Ann', won: 0, drawn: 0, lost: 1 });
+    expect(await tool(key, 'matchups', { name: 'Iron Ann' })).toMatchObject({ id: own.ranked_id, rivals: [{ id: f.opponent_id, won: 1, lost: 0, drawn: 0 }] });
+    expect(await tool(key, 'matchups', { name: f.opponent_id })).toMatchObject({ rivals: [{ id: own.ranked_id, won: 0, lost: 1 }] });
+    const { robots: grid } = await tool(key, 'matchups', { top: 100 }), at = (id: string) => grid.findIndex((r: any) => r.id === id), [us, them] = [at(own.ranked_id), at(f.opponent_id)];
+    expect([grid[us].results[them], grid[them].results[us], grid[us].results[us]]).toEqual(['1-0-0', '0-1-0', null]);
+    expect((await tool(key, 'matchups', { top: 2 })).robots.map((r: any) => r.results.length)).toEqual([2, 2]);
     expect(await tool(key, 'fights', { name: 'Iron Ann' })).toHaveLength(1);
     expect(await tool(key, 'retire', { id: own.ranked_id })).toEqual({ retired: own.ranked_id });
   }, 20_000);
@@ -768,12 +774,17 @@ describe('agents at /mcp', () => {
     expect((await tool(keys.guest, 'robots')).garage).toMatchObject([{ id: 'web-1', rounds_trained: had }]);
   }, 20_000);
   test('fights can be looked up for every kind of robot', async () => {
-    const { access_token: key } = await connect(await guest());
+    const v = await guest(), { access_token: key } = await connect(v);
     await tool(key, 'build', { name: 'Bot', like: one.id });
     const [f] = await tool(key, 'fight', { name: 'Bot' }), { garage: [own] } = await tool(key, 'robots');
     // The first opponent is always a built-in robot, whose id is a word.
     for (const [name, result] of [[f.opponent_id, 'loss'], ['Bot', 'win'], [own.id, 'win'], [own.ranked_id, 'win']]) expect(await tool(key, 'fights', { name })).toMatchObject([{ fight: f.fight, result }]);
     expect((await tool(key, 'fights', { name: 'nobody' })).error).toMatch(/no "nobody"/);
+    // The website lets a garage robot be called like a built-in one, which keeps its id to itself.
+    expect((await v.json('PUT', '/api/garage/twin', { robot: file(one.name), base: null })).status).toBe(200);
+    expect((await tool(key, 'robots')).garage.map((r: any) => r.name)).toContain(one.name);
+    expect((await tool(key, 'matchups', { name: one.id })).id).toBe(one.id);
+    expect((await tool(key, 'fights', { name: one.id })).error).toBeUndefined();
   });
   test('garage and practice have limits', async () => {
     const { access_token: key } = await connect(await guest());
@@ -842,13 +853,16 @@ describe('background fights', () => {
     lifelike();
     const v = await guest(); await fight(v);
     for (let i = 0; i < 60; i++) await ranked.rate();
-    const { ids, pairs } = (await v.json('GET', '/api/matchups')).body as { ids: string[]; pairs: number[][] }, board = (await v.json('GET', '/api/board')).body as any[];
+    const { ids, pairs } = (await v.json('GET', '/api/matchups')).body as { ids: string[]; pairs: number[][] }, board = (await v.json('GET', '/api/board?toughest=1')).body as any[];
+    expect((await v.json('GET', '/api/board')).body[0]).not.toHaveProperty('toughest');
     expect(new Set(pairs.map(([a, b]) => [a, b].sort().join())).size).toBe(pairs.length);
     for (const r of board) {
       const sum = [0, 0, 0];
       for (const [a, b, won, drawn, lost] of pairs) { const own = ids[a] === r.id ? [won, drawn, lost] : ids[b] === r.id ? [lost, drawn, won] : [0, 0, 0]; own.forEach((n, i) => { sum[i] += n; }); }
       expect(sum).toEqual([r.wins, r.draws, r.losses]);
       expect(r.progress).toBeGreaterThan(0); expect(r.progress).toBeLessThan(1);
+      const taken = pairs.flatMap(([a, b, won, drawn, lost]) => (ids[a] === r.id ? [lost + drawn / 2] : ids[b] === r.id ? [won + drawn / 2] : [])), t = r.toughest;
+      expect(t ? t.lost + t.drawn / 2 : 0).toBe(Math.max(0, ...taken));
     }
     await v.json('DELETE', `/api/robots/${(await mine(v))[0].id}`);
     expect((await v.json('GET', '/api/matchups')).body.ids).not.toContain((await mine(v))[0].id);

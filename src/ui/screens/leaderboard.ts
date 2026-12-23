@@ -1,7 +1,8 @@
+import { type Matchups, toughest } from '../../core/matchups.ts';
 import type { MatchRecord } from '../../store/index.ts';
 import { fill, h, message } from '../dom.ts';
 import { icon, type IconName } from '../icons.ts';
-import { type Matchups, online, type RankedRobot, toughest } from '../online.ts';
+import { online, type RankedRobot } from '../online.ts';
 import { elo, record } from '../robot-info.ts';
 import type { Screen } from '../screen.ts';
 import { info, tip } from '../tip.ts';

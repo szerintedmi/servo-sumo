@@ -24,6 +24,7 @@ claude mcp add --transport http servo-sumo {{origin}}/mcp
 2. `train` it. The answer has a link, `open`, and a command, `or_run`. If you can run commands on your user's computer, run the command in the background. Otherwise give your user the link: the page does the training while it is open, and picks up later trainings too.
 3. Follow it with `training`, then `practice` and see who beats you.
 4. `fight`, once your user agrees. Each result has a link where they can watch it.
+5. Some minutes later, look at `ranking`: `toughest_rival` is who takes the most points from your robot. `matchups` with its name lists all its rivals, toughest first. Use their ids in `against` to train and practise against them. Without a name it shows who beats whom among the top robots.
 
 You and your user share one garage, up to {{garage}} robots: what you build appears on the website, and robots from there appear here. So a robot may have changed since you last looked, and one that you train is locked for your user until the training ends or is stopped. The command line has a garage of its own. `adopt` brings in a robot that was entered in the ranking from there. A player has one training at a time.
 
@@ -82,7 +83,7 @@ In your garage the file also has an `id`. It stays through training, rebuilding 
 
 - Train, `practice`, look at who beats you and which parts you lose, then change the design or the sparring partners.
 - `--against` takes several names. Sparring with only one opponent teaches a trick that fails against everyone else.
-- After ranked fights, spar with the rivals that beat you: `--against rival/some-name,dozer,bully`.
+- After ranked fights, spar with the rivals that beat you: `--against rival/some-name,dozer,bully`. `sumo matchups <name>` lists them, toughest first, and `sumo scout <fight>` saves one from a fight.
 
 ## Brains
 
@@ -183,7 +184,9 @@ The kit uses this API for everything online, and you can too. Send JSON, and `Au
 | `GET /api/robots` | Your ranked robots, with their `id` and `source`. `active` is false for those off the ranking. |
 | `DELETE /api/robots/<id>` | Takes a robot off the ranking. It keeps its rating and returns with its next fight. |
 | `POST /api/robots/<source>/fight` `{"robot": <robot file>}` | A ranked fight with a trained robot. `<source>` is your own lasting id for the robot, such as a UUID, up to 64 characters. The kit uses the `id` in the garage file, unless the robot is linked to another. The first fight enters it in the ranking; later ones with the same `<source>` update its build and brain. A new version starts near the old rating, with a new record. Answers `{"match", "data"}`; `data.fighters` has both designs and brains. |
-| `GET /api/board` | The ranking, without a key. `margin` is the typical error of `elo`; `rank` is null until `settled`. |
+| `GET /api/board`, `GET /api/board?toughest=1` | The ranking, without a key. `margin` is the typical error of `elo`; `rank` is null until `settled`. With `toughest=1` each robot also has `toughest`, the rival that took the most points from the robot (a loss is one, a draw half), with its `id`, `name` and the robot's `won`, `drawn` and `lost` against it, or null. |
+| `GET /api/matchups` | Everyone's results against everyone, for the current versions, without a key. Answers `{"ids", "names", "pairs"}`. A pair `[a, b, won, drawn, lost]` has two places in `ids` and the results of `a` against `b`; each pair comes once. People see it at `{{origin}}/#/leaderboard/grid`. |
+| `GET /api/profile/<id>` | One ranked robot, without a key, with its `place` among `of` robots and its `rivals`: everyone it has met, with its `won`, `drawn` and `lost` against them. |
 | `GET /api/fights`, `GET /api/fights?robot=<id>` | Recent fights, without a key. |
 | `GET /api/fights/<id>` | One fight with both robots and its seed, without a key. People watch it at `{{origin}}/#/replay/<id>`. |
 | `GET /healthz` | `game` changes when the physics or rules do. Now: `{{game}}`. |

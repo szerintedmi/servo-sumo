@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOUSE } from '../src/core/house.ts';
+import { grid, headToHead, matchups, type Results } from '../src/core/matchups.ts';
 import { cleanName } from '../src/store/transfer.ts';
-import type { OnlineFight, OnlineRobot, RankedRobot } from '../src/ui/online.ts';
+import type { OnlineFight, OnlineRobot, Profile, RankedRobot } from '../src/ui/online.ts';
 import { Problem } from './commands.ts';
 import { type Lab, type Own, slug } from './lab.ts';
 import { type Login, login, openPage } from './login.ts';
@@ -138,7 +139,15 @@ export class Online {
     const [entries, links] = await Promise.all([this.entries(key), this.linked(key)]);
     return { robots: entries.map(this.view), links };
   }
-  async ranking(top = 25) { return (await this.call<RankedRobot[]>('GET', 'board')).slice(0, top).map(r => ({ rank: r.rank, ...this.view(r) })); }
+  async ranking(top = 25) { return (await this.call<RankedRobot[]>('GET', 'board?toughest=1')).slice(0, top).map(r => ({ rank: r.rank, ...this.view(r), toughest_rival: r.toughest ?? null })); }
+  async matchups(name?: string, top = 25) {
+    if (!name) {
+      const [board, met] = await Promise.all([this.call<RankedRobot[]>('GET', 'board'), this.call<Results>('GET', 'matchups')]);
+      return grid(board.slice(0, top), matchups(met));
+    }
+    const id = UUID.test(name) ? name : HOUSE.find(h => h.id === slug(name))?.id ?? this.named(name, await this.entries()).id;
+    return headToHead(await this.call<Profile>('GET', `profile/${encodeURIComponent(id)}`));
+  }
 
   private links(): Links { return existsSync(this.linkFile) ? JSON.parse(readFileSync(this.linkFile, 'utf8')) : {}; }
   private async player(key: string) { return (await this.call<{ player: { id: string } }>('GET', 'me', undefined, key)).player.id; }

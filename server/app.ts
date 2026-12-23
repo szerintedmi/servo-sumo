@@ -118,7 +118,7 @@ export function createApp({ db, ranked, physics, origin, keys, dist = 'dist', fe
       }
       case 'GET apps': return json(agent ? [] : apps.list(need()));
       case 'POST logout': if (sid) players.signOut(sid); return json({}, 200, { 'set-cookie': cookie(SID, '', 0) });
-      case 'GET board': return json(ranked.board(me?.id ?? null));
+      case 'GET board': return json(new URL(req.url).searchParams.get('toughest') === '1' ? ranked.ranking(me?.id ?? null) : ranked.board(me?.id ?? null));
       case 'GET matchups': return json(ranked.matchups());
       case 'GET robots': return json(me ? ranked.mine(me.id) : []);
       // The page takes this as the truth about who is playing, too: its copy of the garage belongs to that player.

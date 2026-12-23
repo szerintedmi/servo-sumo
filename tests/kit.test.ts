@@ -232,6 +232,20 @@ describe('the ranking', () => {
     await expect(lab.online.fights('Iron Ann')).rejects.toThrow(/could be any/);
     await expect(lab.online.fights('Nobody')).rejects.toThrow(/not in the ranking/);
   });
+  it('shows who beats whom, of one robot or of all', async () => {
+    const rival = (id: string, won: number, lost: number, drawn = 0) => ({ id, name: id, elo: 1000.4, won, lost, drawn }), asked: string[] = [];
+    entries = [entry(A, 'Iron Ann')];
+    vi.stubGlobal('fetch', async (url: string) => {
+      const path = new URL(url).pathname.slice(5); asked.push(path);
+      return Response.json(path === 'robots' ? entries : path === 'board' ? [{ id: A, name: 'Iron Ann', rank: 1, toughest: rival('dozer', 1, 3) }, { id: 'dozer', name: 'Dozer', rank: 2 }, { id: B, name: 'Bea', rank: 3 }]
+        : path === 'matchups' ? { ids: ['dozer', A], names: ['Dozer', 'Iron Ann'], pairs: [[0, 1, 3, 2, 1]] } : { robot: entry(A, 'Iron Ann'), rivals: [rival('bully', 5, 1), rival('dozer', 1, 3), rival('zippy', 0, 1)] });
+    });
+    expect((await lab.online.ranking(1))[0].toughest_rival).toMatchObject({ id: 'dozer', lost: 3 });
+    expect(((await lab.online.matchups()) as { robots: { results: unknown[] }[] }).robots.map(r => r.results)).toEqual([[null, '1-3-2', null], ['3-1-2', null, null], [null, null, null]]);
+    expect(await lab.online.matchups('Iron Ann')).toMatchObject({ id: A, rivals: [{ id: 'dozer', elo: 1000 }, { id: 'zippy' }, { id: 'bully' }] });
+    await lab.online.matchups('Dozer');
+    expect(asked.filter(p => p.startsWith('profile/'))).toEqual([`profile/${A}`, 'profile/dozer']);
+  });
   it('stops a series when another account is registered', async () => {
     vi.stubEnv('SERVO_SUMO_KEY', '');
     await lab.online.register(undefined, 'key-a');

@@ -1,7 +1,8 @@
+import type { Rival } from '../../core/matchups.ts';
 import { type MatchRecord, type RobotRecord, store } from '../../store/index.ts';
 import { fill, h, message, toast } from '../dom.ts';
 import { icon } from '../icons.ts';
-import { online, type Profile, type RankedRobot, type Rival } from '../online.ts';
+import { online, type Profile, type RankedRobot } from '../online.ts';
 import { PAINT, paintKey, paintOf, record } from '../robot-info.ts';
 import type { Screen } from '../screen.ts';
 import { banner, fightList, picture, wdlBar, wld } from '../widgets.ts';

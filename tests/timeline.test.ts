@@ -15,3 +15,13 @@ test('the timeline keeps the first and newest brains and thins the rest evenly',
   s.cut(300);
   expect(s.newest!.round).toBeLessThanOrEqual(300);
 });
+
+test('a round that was thinned out can be put back in its place', () => {
+  const s = new Snapshots(10), rounds = () => s.list.map(x => x.round);
+  for (let i = 0; i <= 40; i++) s.add(i, 'spar', [i]);
+  expect(rounds()).not.toContain(13);
+  s.put({ round: 13, drill: 'spar', theta: Float32Array.from([13]) }); s.put({ round: 13, drill: 'spar', theta: Float32Array.from([13]) });
+  expect(rounds().filter(r => r === 13)).toHaveLength(1);
+  expect(rounds()).toEqual(rounds().toSorted((a, b) => a - b));
+  expect(s.newest!.round).toBe(40);
+});

@@ -1,11 +1,12 @@
 import { CylinderGeometry, Mesh, MeshStandardMaterial } from 'three';
 import { Arena } from '../../core/arena.ts';
+import { type Check, compare, MIN_ROUNDS, opponents, verdict } from '../../core/keep.ts';
 import { lessonPlan, planLeft } from '../../core/lessons.ts';
 import { loadPhysics } from '../../core/physics.ts';
 import { type Brain, type Net, newBrain, Policy } from '../../core/policy.ts';
 import { CONTROL_DT, RULES } from '../../core/rules.ts';
 import { brainKind, sameNet, trained } from '../../core/brains.ts';
-import { AUTO_BASICS, type Drill, DRILL_ES, Trainer } from '../../core/training.ts';
+import { AUTO_BASICS, Average, type Drill, DRILL_ES, Trainer } from '../../core/training.ts';
 import { browserPool } from '../../workers/browser-pool.ts';
 import { Rng } from '../../core/rng.ts';
 import type { WorkerPool } from '../../workers/protocol.ts';
@@ -59,13 +60,16 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   let taught = 0, taughtAt = 0;
   const autoLeft = () => planLeft(lessonPlan('auto', Infinity), taught);
   const snaps = new Snapshots();
-  let run: { stopped: boolean; pool: WorkerPool; trainer: Trainer | null; smooth: number; done: Promise<void> } | null = null, closed = false;
+  interface Began { drill: Drill; brain: Brain; round: number; taught: number }
+  let run: { stopped: boolean; pool: WorkerPool; trainer: Trainer | null; /** The brain its drill began with. */ began: Began | null; checking: boolean; done: Promise<void> } | null = null, closed = false;
+  /** How the last training did in its check. If that went back to an older brain, `newest` is the one that wasn't kept. */
+  let outcome: { text: string; back: boolean; newest: { brain: Brain; round: number; taught: number } | null } | null = null;
 
   /** Everyone it could spar with. Its past self is the brain it had when last saved. */
   function partnersOnOffer(): RobotRecord[] { return robot.brain ? [{ ...robot, id: PAST, name: 'Its past self' }, ...others] : others; }
   const chosen = () => partnersOnOffer().filter(r => partners.has(r.id));
 
-  // ---- view: the newest brain, or an earlier one from the timeline
+  // ---- view: the current brain, or an earlier one from the timeline
   const stage = new Stage('The robot practising', { far: 4.5 });
   stage.look([0, -2.3, 1.5], [0, 0, -.05]);
   const floor = new Dohyo(RULES.ringRadius);
@@ -74,6 +78,8 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   stage.scene.add(floor.group, mark);
   let demo: { arena: Arena; meshes: RobotMeshes; me: Policy; foe: Policy | null; drill: Drill; ended: number; rng: Rng } | null = null, clock = 0;
   let liveDrill: Drill = 'move', past: Snapshot | null = null, watchFoe = 'any', viewOn = localStorage.getItem(VIEW_KEY) !== 'off';
+  /** The brain that training has reached, or that was kept in the end. */
+  const current = () => (run ? snaps.newest!.theta : work.theta);
   function endDemo() { demo?.meshes.dispose(); demo?.arena.dispose(); demo = null; }
   function startDemo(seed = newSeed()) {
     endDemo();
@@ -81,7 +87,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     const rng = new Rng(seed), drill = past?.drill ?? liveDrill, pool = chosen(), foe = drill !== 'spar' ? null : pool.find(r => r.id === watchFoe) ?? pool[rng.int(pool.length)] ?? null;
     const arena = new Arena(mj, robot.design, foe ? { kind: 'robot', design: foe.design } : drill === 'push' ? { kind: 'crate', mass: rng.int(2) ? 1.5 : 3 } : { kind: 'none' });
     demo = {
-      arena, drill, rng, ended: 0, me: new Policy(arena.motors[0].length, past?.theta ?? snaps.newest!.theta, work.net), foe: foe && new Policy(arena.motors[1].length, fittedBrain(foe.design, foe.brain).theta, foe.brain?.net),
+      arena, drill, rng, ended: 0, me: new Policy(arena.motors[0].length, past?.theta ?? current(), work.net), foe: foe && new Policy(arena.motors[1].length, fittedBrain(foe.design, foe.brain).theta, foe.brain?.net),
       meshes: new RobotMeshes(arena, foe ? paintPair(robot.id, foe.id) : [PAINT[paintOf(robot.id)], '#b98a4e']),
     };
     arena.reset(seed); newMark(); demo.meshes.capture(); demo.meshes.capture();
@@ -117,9 +123,9 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   const timeBox = h('div', { class: 'timeline' }, slide);
   const progress = h('section', { class: 'progress' }, h('div', { class: 'row' }, h('h2', {}, 'Progress'), timeHelp), timeBox, chart.el);
 
-  /** Looks at an earlier brain, or at the newest again with null. Each look starts from the same marks, so brains compare fairly. */
+  /** Looks at another brain, or at the current one again with null. Each look starts from the same marks, so brains compare fairly. */
   function watch(s: Snapshot | null) {
-    if (s === snaps.newest) s = null;
+    if (s?.round === total) s = null;
     if (s === past) { drawTimeline(); return; }
     past = s;
     startDemo(past ? 7 : undefined); drawTimeline();
@@ -129,21 +135,23 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     const by = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -8, PageUp: 8 }[e.key];
     if (!by) return;
     e.preventDefault();
-    const at = snaps.nearest(past?.round ?? Infinity), i = past ? at : snaps.list.length - 1;
-    watch(snaps.list[Math.max(0, Math.min(snaps.list.length - 1, i + by))]);
+    const at = snaps.nearest(past?.round ?? total);
+    watch(snaps.list[Math.max(0, Math.min(snaps.list.length - 1, at + by))]);
   });
   function drawTimeline() {
     const first = snaps.list[0].round, drill = past?.drill ?? liveDrill, at = past?.round ?? total;
-    slide.min = String(first); slide.max = String(Math.max(total, first + 1)); slide.value = String(total > first ? at : first + 1);
+    // The newest round, which isn't the current one if training went back.
+    const end = Math.max(total, snaps.newest!.round), older = end > total;
+    slide.min = String(first); slide.max = String(Math.max(end, first + 1)); slide.value = String(end > first ? at : first + 1);
     slide.disabled = snaps.list.length < 2;
-    slide.style.setProperty('--at', `${total > first ? (at - first) / (total - first) * 100 : 100}%`);
-    slide.setAttribute('aria-valuetext', past ? `Round ${at} of ${total}, ${DRILL[drill].doing}` : `Live, round ${total}`);
+    slide.style.setProperty('--at', `${end > first ? (at - first) / (end - first) * 100 : 100}%`);
+    slide.setAttribute('aria-valuetext', past ? `Round ${at} of ${end}, ${DRILL[drill].doing}` : older ? `Kept, round ${total} of ${end}` : `Live, round ${total}`);
     badge.className = past ? 'badge past' : 'badge';
-    fill(badge, h('b', {}, past ? `Looking back: round ${at} of ${total}` : run ? `Live: round ${total}` : `Newest: round ${total}`), ', ', DRILL[drill].doing, ' ', against);
-    back.textContent = run ? 'Back to live' : 'Back to newest'; back.hidden = !past;
+    fill(badge, h('b', {}, past ? `${at > total ? 'Not kept' : 'Looking back'}: round ${at} of ${end}` : run ? `Live: round ${total}` : older ? `Kept: round ${total} of ${end}` : `Newest: round ${total}`), ', ', DRILL[drill].doing, ' ', against);
+    back.textContent = run ? 'Back to live' : older ? 'Back to the kept one' : 'Back to newest'; back.hidden = !past;
     timeHelp.textContent = 'Drag to see how it moved in earlier rounds.';
     progress.hidden = !run && snaps.list.length < 2;
-    chart.show(snaps.list.map(s => s.round), past?.round ?? null);
+    chart.show(snaps.list.map(s => s.round), past?.round ?? null, older ? total : null);
     foeBox.hidden = drill !== 'spar' || !viewOn || chosen().length < 2;
   }
   function drawFoes() {
@@ -160,13 +168,13 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   /** Adds the newest brain to the timeline. The live view picks it up without interrupting what the robot is doing. */
   function remember(theta: ArrayLike<number>) {
     snaps.add(total, liveDrill, theta);
-    if (demo && !past) demo.me.theta = snaps.newest!.theta;
+    if (demo && !past) demo.me.theta = current();
   }
 
   // ---- training
   /** Works on another brain from here on. */
   function use(b: Brain, fresh: boolean) {
-    endDemo();
+    endDemo(); outcome = null;
     work = b; over = fresh; gained = 0; total = savedAt = b.generations; past = null;
     // `taughtAt` stays that of the saved brain, for the way back.
     taught = fresh ? 0 : taughtAt;
@@ -197,44 +205,83 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     const sparring = chosen().map(fighter);
     let pool: WorkerPool;
     try { pool = browserPool(WORKERS[effort]); } catch (e) { toast(`Training could not start. ${message(e)}`, true); render(); return; }
-    const me: NonNullable<typeof run> = { stopped: false, pool, trainer: null, smooth: 0, done: Promise.resolve() };
-    run = me; ready = false;
+    const me: NonNullable<typeof run> = { stopped: false, pool, trainer: null, began: null, checking: false, done: Promise.resolve() };
+    // From the kept brain on, what came after it is history.
+    chart.cut(total); snaps.cut(total); if (past && past.round > total) past = null;
+    run = me; ready = false; outcome = null;
     // Driven by the workers' replies rather than frames, so it carries on in a background tab.
     me.done = (async () => {
+      let failed = false;
       try {
         for (const [drill, limit] of plan) {
           status(drill, 0, limit, null);
           await pool.setJob({ design: robot.design, motorIds: work.motors, net: work.net, drill, sparring: drill === 'spar' ? sparring : [] });
           if (me.stopped) break;
           liveDrill = drill; chart.startLesson(); if (!past) startDemo(); drawTimeline();
-          const t = me.trainer = new Trainer(pool, work, newSeed(), { ...DRILL_ES[drill], ...(drill === 'spar' && { rivals: sparring.length }) }), base = total;
+          const t = me.trainer = new Trainer(pool, work, newSeed(), { ...DRILL_ES[drill], ...(drill === 'spar' && { rivals: sparring.length }) }), base = total, average = new Average();
+          me.began = { drill, brain: work, round: total, taught };
           while (!me.stopped && t.generation < limit) {
             const from = performance.now(), p = await t.step();
-            me.smooth = p.generation === 1 ? p.score : .85 * me.smooth + .15 * p.score;
             if (closed) return;
             total = base + p.generation; gained = total - savedAt; if (lesson === 'auto') taught++;
-            chart.push(total, drill, p.score, me.smooth); remember(t.theta); drawTimeline();
+            chart.push(total - 1, drill, p.score, average.add(p.score)); remember(t.theta); drawTimeline();
             status(drill, p.generation, limit, (performance.now() - from) / 1000);
           }
           bank(me);
           if (me.stopped) break;
         }
       } catch (e) {
-        bank(me);
-        if (!me.stopped && !closed) toast(`Training stopped early. ${message(e)} What it learned so far is kept.`, true);
-      } finally { pool.dispose(); if (run === me) run = null; if (!closed) { stage.setLight(false); render(); } }
+        bank(me); failed = !me.stopped;
+        if (failed && !closed) toast(`Training stopped early. ${message(e)} What it learned so far is kept.`, true);
+      } finally {
+        pool.dispose();
+        if (!failed) await check(me, sparring);
+        if (run === me) run = null; if (!closed) { stage.setLight(false); if (wentBack()) { if (past?.round === total) past = null; if (!past) startDemo(); } render(); }
+      }
     })();
     stage.setLight(true); render();
   }
   /** Moves what the running lesson has learned into `work`. */
-  function bank(r: NonNullable<typeof run>) { if (r.trainer?.generation) work = r.trainer.result(); r.trainer = null; if (!closed) { remember(work.theta); drawTimeline(); } }
-  async function stop() { const r = run; if (!r) return; r.stopped = true; r.pool.dispose(); await r.done; }
+  function bank(r: NonNullable<typeof run>) { if (r.trainer?.generation) work = r.trainer.brain(); r.trainer = null; if (!closed) { remember(work.theta); drawTimeline(); } }
+  /** Compares what the last drill made of the robot with what it began with, and goes back if it did harm. Without an answer the newest stays. */
+  async function check(r: NonNullable<typeof run>, sparring: ReturnType<typeof fighter>[]) {
+    const { began } = r;
+    if (closed || !began || total - began.round < MIN_ROUNDS) return;
+    let c: Check;
+    r.checking = true; render();
+    try {
+      // The old workers ended in the middle of a round.
+      r.pool = browserPool(WORKERS[effort]);
+      await r.pool.setJob({ design: robot.design, motorIds: work.motors, net: work.net, drill: began.drill, sparring: began.drill === 'spar' ? sparring : [] });
+      c = await compare(r.pool, began.drill, opponents(began.drill, sparring.length), began.brain, work);
+    } catch (e) {
+      // Skipped, or the page is closing.
+      if (r.checking && !closed) toast(`The new brain could not be checked, so it was kept. ${message(e)}`, true);
+      return;
+    } finally { r.checking = false; r.pool.dispose(); }
+    if (closed) return;
+    outcome = { text: verdict(c, c.back ? began.round : total, total), back: c.back, newest: c.back ? { brain: work, round: total, taught } : null };
+    if (!c.back) return;
+    snaps.put({ round: began.round, drill: began.drill, theta: Float32Array.from(began.brain.theta) });
+    work = began.brain; total = began.round; gained = total - savedAt; taught = began.taught;
+  }
+  const wentBack = () => !!outcome?.back;
+  function skip() { if (run?.checking) { run.checking = false; run.pool.dispose(); } }
+  /** The player wants the newest brain although it did worse. */
+  function keepNewest() {
+    const n = outcome!.newest!;
+    work = n.brain; total = n.round; gained = total - savedAt; taught = n.taught; outcome = null; past = null;
+    startDemo(); render();
+  }
+  async function stop() { const r = run; if (!r) return; r.stopped = true; if (closed || !r.checking) r.pool.dispose(); await r.done; }
   async function keep(leaving = false) {
     await stop();
+    // The check may have gone back to what is saved, or to a new brain that knows nothing. Neither is worth saving over the robot's.
+    if (!gained) { if (outcome) toast(outcome.text); render(); return; }
     saving = true; render();
     try {
       robot = await store.update(robot.id, { brain: work }, robot);
-      toast(`Saved. ${robot.name} has trained for ${work.generations} rounds.`); renderPartners(); gained = 0; savedAt = total; taughtAt = taught; ready = true; over = nudged = false; head.way({ trained: true }); retag(head.el, robot);
+      toast(`Saved. ${robot.name} has trained for ${work.generations} rounds.${leaving && outcome?.back ? ` ${outcome.text}` : ''}`); renderPartners(); gained = 0; savedAt = total; taughtAt = taught; ready = true; over = nudged = false; head.way({ trained: true }); retag(head.el, robot);
     } catch (e) {
       const copy = e instanceof Elsewhere ? await copyInstead(e, { name: robot.name, design: robot.design, brain: work }) : null;
       if (copy) { gained = 0; if (!leaving) go(`#/train/${copy.id}`); } else if (!(e instanceof Elsewhere)) toast(`Could not save. ${message(e)}`, true);
@@ -242,7 +289,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     saving = false; render();
   }
   async function discard() {
-    await stop();
+    await stop(); outcome = null;
     if (over) { use(fittedBrain(robot.design, robot.brain), false); render(); return; }
     work = fittedBrain(robot.design, robot.brain); gained = 0; total = savedAt; taught = taughtAt; picker.set(choice = work.net);
     chart.cut(total); snaps.cut(total); past = null;
@@ -250,7 +297,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   }
 
   // ---- controls
-  const now = h('p', { class: 'now' }), counter = h('b', { class: 'count', 'data-testid': 'rounds' }), pace = h('span', { class: 'quiet' }), actions = h('div', { class: 'row' });
+  const now = h('p', { class: 'now' }), counter = h('b', { class: 'count', 'data-testid': 'rounds' }), pace = h('span', { class: 'quiet' }), actions = h('div', { class: 'row' }), result = h('p', { class: 'result-note', role: 'status', 'data-testid': 'kept', hidden: true });
   const lessonBox = h('div', {}), partnerBox = h('fieldset', { class: 'partners' }), setup = h('fieldset', { class: 'plain' });
   const picker = brainPicker(work.motors.length, work.net, net => {
     choice = net;
@@ -304,7 +351,10 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     const begin = (label: string, cls = '') => h('button', { type: 'button', class: `btn ${cls}`, disabled: alone, onclick: () => void start() }, icon('play'), label);
     const again = switching() && (gained || trained(work)) ? 'Start over with this brain' : null, old = over && robot.brain;
     const drop = gained || old ? h('button', { type: 'button', class: 'btn', onclick: () => void discard() }, old ? 'Back to the saved brain' : 'Discard') : null;
-    fill(actions, run ? h('button', { type: 'button', class: 'btn main big', onclick: () => void stop() }, icon('stop'), 'Stop training')
+    fill(result, outcome && !run ? [outcome.text, outcome.newest ? h('button', { type: 'button', class: 'btn small', disabled: saving, onclick: keepNewest }, `Keep round ${outcome.newest.round} instead`) : null] : null);
+    result.hidden = !outcome || !!run;
+    fill(actions, run?.checking ? h('button', { type: 'button', class: 'btn main big', onclick: skip }, 'Skip the check')
+      : run ? h('button', { type: 'button', class: 'btn main big', onclick: () => void stop() }, icon('stop'), 'Stop training')
       : gained ? [h('button', { type: 'button', class: 'btn main big', onclick: () => void keep() }, icon('check'), 'Save training'), begin(again ?? 'Continue'), drop]
       : again ? begin(again, 'main big')
       : ready ? [h('a', { class: 'btn main big', href: `#/arena/${encodeURIComponent(robot.id)}` }, icon('fight'), 'Go to the arena'), begin('Continue training')]
@@ -312,6 +362,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
       alone && !run ? h('p', { class: 'note' }, 'Choose at least one sparring partner first.') : null);
     if (saving) for (const b of actions.querySelectorAll('button')) b.disabled = true;
     drawTimeline();
+    if (run?.checking) { now.textContent = 'Checking what it learned…'; pace.textContent = 'Test fights against the brain from before'; }
     if (run) return;
     counter.textContent = String(total);
     if (taught) { const [[drill, left]] = autoLeft(); drawCourse(drill, basics(left)); } else drawCourse();
@@ -336,7 +387,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
       bad.length ? h('div', { class: 'empty' }, h('h2', {}, 'Fix the robot before training it'), h('ul', {}, bad.map(b => h('li', {}, b))), h('a', { class: 'btn main', href: `#/build/${robot.id}` }, 'Open the workshop'))
         : h('div', { class: 'dojo' },
           h('div', { class: 'view' }, h('div', { class: 'screen' }, stage.el, viewOff, badge, h('div', { class: 'row watchbar' }, back, foeBox, viewBtn)), progress),
-          h('section', { class: 'setup' }, h('div', { class: 'live' }, h('div', { class: 'tally' }, h('div', {}, counter, ' rounds trained'), now, pace), course, actions), setup))),
+          h('section', { class: 'setup' }, h('div', { class: 'live' }, h('div', { class: 'tally' }, h('div', {}, counter, ' rounds trained'), now, pace), course, result, actions), setup))),
     dirty: () => gained > 0,
     async canLeave() {
       if (!gained) return true;

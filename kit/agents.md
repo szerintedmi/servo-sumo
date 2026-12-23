@@ -26,7 +26,7 @@ claude mcp add --transport http servo-sumo {{origin}}/mcp
 4. `fight`, once your user agrees. Each result has a link where they can watch it.
 5. Some minutes later, look at `ranking`: `toughest_rival` is who takes the most points from your robot. `matchups` with its name lists all its rivals, toughest first. Use their ids in `against` to train and practise against them. Without a name it shows who beats whom among the top robots.
 
-You and your user share one garage, up to {{garage}} robots: what you build appears on the website, and robots from there appear here. So a robot may have changed since you last looked, and one that you train is locked for your user until the training ends or is stopped. The command line has a garage of its own. `adopt` brings in a robot that was entered in the ranking from there. A player has one training at a time.
+You and your user share one garage, up to {{garage}} robots: what you build appears on the website, and robots from there appear here. So a robot may have changed since you last looked, and one that you train is locked for your user until the training ends or is stopped. A training that is stopped early still checks what it learned, which takes a moment. The command line has a garage of its own. `adopt` brings in a robot that was entered in the ranking from there. A player has one training at a time.
 
 {{tools}}
 
@@ -80,6 +80,8 @@ In your garage the file also has an `id`. It stays through training, rebuilding 
 ## Training with the game's method
 
 `sumo train` uses an evolution strategy: each round tries small random changes to the brain and moves towards those that did well. An untrained robot first learns to move and to push, then spars. Expect a few hundred rounds before a robot built from nothing is any good. A round takes about a second on an ordinary computer.
+
+The newest brain is kept, because the scores of single rounds are too noisy to pick a better one. When training ends, the brain from before the last drill and the newest play the same test fights, and only if the newest is clearly worse does the robot go back. `result` in the answer says how both did and which one was kept. The check takes about as long as one or two rounds of sparring; after fewer than five rounds there is none.
 
 - Train, `practice`, look at who beats you and which parts you lose, then change the design or the sparring partners.
 - `--against` takes several names. Sparring with only one opponent teaches a trick that fails against everyone else.

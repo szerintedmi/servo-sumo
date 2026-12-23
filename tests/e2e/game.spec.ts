@@ -296,7 +296,7 @@ test('earlier rounds can be played back during and after training', async ({ pag
   const badge = page.getByTestId('watching'), slider = page.getByRole('slider', { name: 'Round to watch' });
   await expect(slider).toBeHidden();
   await page.getByRole('button', { name: /^(Start|Continue) training$/ }).click();
-  await expect.poll(async () => Number(await page.getByTestId('rounds').textContent())).toBeGreaterThanOrEqual(52);
+  await expect.poll(async () => Number(await page.getByTestId('rounds').textContent())).toBeGreaterThanOrEqual(56);
   await expect(badge).toContainText('Live');
   await slider.focus();
   await page.keyboard.press('Home');
@@ -309,12 +309,89 @@ test('earlier rounds can be played back during and after training', async ({ pag
   await page.getByRole('button', { name: 'Back to live' }).click();
   await expect(badge).toContainText('Live');
   await page.getByRole('button', { name: 'Stop training' }).click();
+  await expect(page.getByRole('button', { name: 'Discard' })).toBeVisible();
+  // Both brains get the same made-up results, so nothing speaks against the newest.
+  await expect(page.getByTestId('kept')).toContainText('too close to call');
+  await expect(badge).toContainText('Newest: round');
   await slider.press('ArrowLeft');
   await expect(badge).toContainText('Looking back');
   await page.getByRole('button', { name: 'Discard' }).click();
   await expect(badge).toContainText('Newest: round 50');
   await page.getByRole('button', { name: 'Turn view off' }).click();
   await expect(page.locator('.stage')).toBeHidden();
+});
+
+/** In the test fights the brain from before always wins and the new one always loses. */
+async function losing(page: Page) {
+  await page.addInitScript(() => {
+    let fights = 0;
+    window.Worker = class extends Worker {
+      override postMessage(m: any) {
+        if (m.type !== 'each') { super.postMessage(m); return; }
+        const scores = m.seeds.map(() => (fights++ % 320 < 160 ? 5 : -5));
+        setTimeout(() => this.onmessage?.(new MessageEvent('message', { data: { id: m.id, scores } })));
+      }
+    };
+  });
+}
+test('training that did harm is not kept, unless the player wants it', async ({ page }) => {
+  await losing(page);
+  await page.reload();
+  await create(page, 'Student', 'zippy');
+  await page.getByRole('link', { name: 'Train', exact: true }).click();
+  await page.getByRole('radio', { name: /^Spar/ }).check();
+  const badge = page.getByTestId('watching'), rounds = page.getByTestId('rounds'), told = page.getByTestId('kept'), slider = page.getByRole('slider', { name: 'Round to watch' });
+  const session = async (least = 56) => {
+    await page.getByRole('button', { name: /^(Start training|Continue( training)?)$/ }).click();
+    await expect.poll(async () => Number(await rounds.textContent()), { timeout: 120_000 }).toBeGreaterThanOrEqual(least);
+    await page.getByRole('button', { name: 'Stop training' }).click();
+    await expect(told).toContainText('won 0 of 320 test fights (draws count half), against 320 before');
+  };
+  await session();
+  await expect(told).toContainText('the brain from round 50 was kept');
+  await expect(rounds).toHaveText('50');
+  await expect(badge).toContainText('Kept: round 50 of');
+  await expect(page.getByRole('button', { name: 'Save training' })).toBeHidden();
+  await slider.press('End');
+  await expect(badge).toContainText('Not kept: round');
+  await page.getByRole('button', { name: 'Back to the kept one' }).click();
+  await expect(badge).toContainText('Kept: round 50 of');
+  // Training again starts from the kept brain, and forgets the other.
+  await session();
+  await page.getByRole('button', { name: /^Keep round \d+ instead$/ }).click();
+  await expect(told).toBeHidden();
+  await expect(badge).toContainText('Newest: round');
+  expect(Number(await rounds.textContent())).toBeGreaterThanOrEqual(56);
+  // Back to this round, with something to save and something to choose instead. Not both at once.
+  const kept = Number(await rounds.textContent());
+  await session(kept + 6);
+  await expect(rounds).toHaveText(String(kept));
+  const choice = await page.getByRole('button', { name: /^Keep round \d+ instead$/ }).evaluateHandle(b => b.parentElement!);
+  expect(await page.getByRole('button', { name: 'Save training' }).evaluate(async (save: HTMLButtonElement, box) => {
+    save.click();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    return box.querySelector('button')!.disabled;
+  }, choice)).toBe(true);
+  await expect(page.getByText(`Saved. Student has trained for ${kept} rounds.`)).toBeVisible();
+  await toGarage(page);
+  await expect(card(page, 'Student')).toContainText(`${kept} rounds`);
+});
+
+test('leaving with a new brain that learned nothing does not replace the trained one', async ({ page }) => {
+  await losing(page);
+  await page.reload();
+  await create(page, 'Student', 'zippy');
+  await page.getByRole('link', { name: 'Train', exact: true }).click();
+  await page.getByRole('radio', { name: /^Big/ }).check();
+  await page.getByRole('button', { name: 'Start over with this brain' }).click();
+  await page.getByRole('button', { name: 'Start over', exact: true }).click();
+  await expect.poll(async () => { const n = Number(await page.getByTestId('rounds').textContent()); return n >= 6 && n < 50; }, { timeout: 60_000 }).toBe(true);
+  await page.getByRole('link', { name: 'Garage', exact: true }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Your garage' })).toBeVisible();
+  await expect(page.getByText(/This training made it worse/)).toBeVisible();
+  await expect(card(page, 'Student')).toContainText('50 rounds');
+  await expect(card(page, 'Student').getByRole('button', { name: /^Standard brain/ })).toBeVisible();
 });
 
 test('sparring partners: all, none, several and its past self', async ({ page }) => {

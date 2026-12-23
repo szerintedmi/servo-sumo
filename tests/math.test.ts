@@ -24,7 +24,7 @@ test('edge cases', () => {
 });
 
 // Elo is worked out once, on the server. Training only has to be good, not repeatable elsewhere.
-const FREE = ['math.ts', 'elo.ts', 'training.ts', 'lessons.ts'];
+const FREE = ['math.ts', 'elo.ts', 'training.ts', 'lessons.ts', 'keep.ts'];
 test('fight code uses the exact maths', () => {
   for (const f of readdirSync('src/core').filter(f => !FREE.includes(f))) {
     const code = readFileSync(`src/core/${f}`, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '');

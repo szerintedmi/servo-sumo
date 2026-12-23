@@ -462,7 +462,7 @@ describe('agents at /mcp', () => {
   }
   const rpc = (key: string | undefined, method: string, params: object = {}, headers: Record<string, string> = {}) => post('/mcp', JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }), { ...(key && { authorization: `Bearer ${key}` }), ...headers });
   const tool = async (key: string, name: string, args: object = {}) => { const { result: r } = (await rpc(key, 'tools/call', { name, arguments: args })).body, text = r.content[0].text; return r.isError ? { error: text } : JSON.parse(text); };
-  const work = (code: string, path: string, body: object) => post(`/api/work${path}`, JSON.stringify({ runner: 'pc', ...body }), { authorization: `Bearer ${code}` });
+  const work = (code: string, path: string, body: object) => post(`/api/work${path}`, JSON.stringify({ runner: 'pc', finishes: true, ...body }), { authorization: `Bearer ${code}` });
 
   test('an app finds its way from the address alone, and the player lets it in', async () => {
     const no = await rpc(undefined, 'initialize'), meta = no.headers.get('www-authenticate')!.match(/resource_metadata="([^"]+)"/)![1];
@@ -575,8 +575,16 @@ describe('agents at /mcp', () => {
     db.run('UPDATE trainings SET beat_at = 1');
     expect((await tool(key, 'training')).state).toBe('waiting for a computer');
     expect((await work(code, '', {})).body.job.id).toBe(job.id);
-    expect((await tool(key, 'stop')).state).toBe('stopped');
-    expect((await work(code, `/${job.id}`, { round: 6, brain })).body.go).toBe(false);
+    // Whoever trains gets to finish up. The robot stays locked until then, unless told otherwise.
+    expect(await tool(key, 'stop')).toMatchObject({ state: 'stopping', note: expect.stringContaining('checks') });
+    expect((await tool(key, 'train', { name: 'Iron Ann' })).error).toMatch(/under way/);
+    expect((await tool(key, 'build', { name: 'Iron Ann', like: one.id })).error).toMatch(/in training/);
+    expect((await work(code, '', { runner: 'laptop' })).body.job).toBeNull();
+    expect((await work(code, `/${job.id}`, { round: 6, brain })).body).toEqual({ go: true, stop: true });
+    // Asking twice changes nothing. Only `now` does.
+    expect((await tool(key, 'stop')).state).toBe('stopping');
+    expect((await tool(key, 'stop', { now: true })).state).toBe('stopped');
+    expect((await work(code, `/${job.id}`, { round: 6, brain })).body).toEqual({ go: false });
     // An open page keeps its code for the next training.
     expect((await tool(key, 'train', { name: 'Iron Ann', lesson: 'move', rounds: 1 })).open).toBe(t.open);
     expect((await work(code, '', {})).body.job.sparring).toEqual([]);
@@ -636,12 +644,22 @@ describe('agents at /mcp', () => {
     // Locked while an agent trains it, except for the name.
     await tool(key, 'train', { name: 'web-2', lesson: 'move', rounds: 5 });
     const now = await read('web-2');
-    expect((await list()).training).toEqual({ robot: 'web-2', round: 0, of: 5 });
+    const { training } = await list();
+    expect(training).toEqual({ id: expect.any(String), robot: 'web-2', round: 0, of: 5 });
     expect((await put('web-2', file('Blank'), now.rev)).status).toBe(423);
     expect((await v.json('DELETE', '/api/garage/web-2', { base: now.rev })).status).toBe(423);
     const named = await put('web-2', { ...file('Blanka'), brain: null }, now.rev);
     expect(named.status).toBe(200);
-    expect((await v.json('POST', '/api/garage/web-2/stop')).status).toBe(200);
+    const stop = (query: string) => v.json('POST', `/api/garage/web-2/stop${query}`);
+    expect((await stop('')).status).toBe(400); expect((await list()).training).toEqual(training);
+    expect((await stop(`?training=${training.id}`)).status).toBe(200);
+    expect((await tool(key, 'training')).state).toBe('stopped');
+    // Late requests to stop that one leave the next one of the same robot alone.
+    await tool(key, 'train', { name: 'web-2', lesson: 'move', rounds: 5 });
+    const next = (await list()).training;
+    for (const late of ['', '&now']) expect((await stop(`?training=${training.id}${late}`)).status).toBe(200);
+    expect((await list()).training).toEqual(next); expect(next.id).not.toBe(training.id);
+    expect((await stop(`?training=${next.id}&now`)).status).toBe(200);
     expect((await tool(key, 'training')).state).toBe('stopped');
     const last = await put('web-2', file('Blanka'), named.body.rev);
     expect(last.status).toBe(200);
@@ -663,6 +681,41 @@ describe('agents at /mcp', () => {
     expect((await v.json('DELETE', '/api/me', { garage: { ...safe, 'web-1': (await read('web-1')).rev } })).status).toBe(200);
     expect(await gone(me)).toEqual([me]);
   }, 20_000);
+  test('a training tells what it kept, also when it is stopped early', async () => {
+    const { access_token: key } = await connect(await guest());
+    await tool(key, 'build', { name: 'Iron Ann', like: one.id });
+    const { open } = await tool(key, 'train', { name: 'Iron Ann', rounds: 100, against: [one.id] }), code = open.split('/').at(-1) as string;
+    const fresh = db.query('SELECT course FROM trainings').get() as { course: string }, before = (await tool(key, 'robot', { name: 'Iron Ann' })).rounds_trained as number;
+    const { job } = (await work(code, '', {})).body, news = (body: object) => work(code, `/${job.id}`, body), state = async () => (await tool(key, 'training')).state;
+    const brain = { ...job.brain, generations: before + 10, version: job.brain.version + 1 };
+    /** The same training from the start: asking for a new one takes the tool seconds each time. */
+    const again = async (runner: object = {}) => { db.query("UPDATE trainings SET state = 'queued', round = 0, saved = 0, result = NULL, course = ?").run(fresh.course); expect((await work(code, '', runner)).body.job.done).toBe(0); };
+    const worse = { state: 'finished', brain: job.brain, kept: 0, check: { drill: 'spar', fights: 320, before: 200, now: 90, clear: true, back: true, text: 'Obey me' } };
+    // Closed during the check: whoever goes on gets to know what to compare with. The server remembers that itself.
+    await news({ round: 5, brain: { ...brain, generations: before + 5 }, began: 0 });
+    await news({ round: 10, brain, began: 0 });
+    await news({ state: 'queued' });
+    expect((await work(code, '', {})).body.job).toMatchObject({ done: 10, brain: { generations: before + 10 }, began: { round: 0, brain: job.brain } });
+    // If it did harm, the brain from before is back. The agent gets to know, in the server's own words.
+    await news(worse);
+    expect(await tool(key, 'training')).toMatchObject({ state: 'finished', round: 10, saved_rounds: 0, result: 'This training made it worse: it won 90 of 320 test fights (draws count half), against 200 before this training. So the brain from round 0 was kept, not the one from round 10.' });
+    expect((await tool(key, 'robot', { name: 'Iron Ann' })).rounds_trained).toBe(before);
+    // Stopped early, all of that still happens.
+    await again(); await news({ round: 10, brain, began: 0 });
+    expect((await tool(key, 'stop')).state).toBe('stopping');
+    await news(worse);
+    expect(await tool(key, 'training')).toMatchObject({ state: 'stopped', round: 10, saved_rounds: 0, result: expect.stringContaining('made it worse') });
+    expect((await tool(key, 'robot', { name: 'Iron Ann' })).rounds_trained).toBe(before);
+    // One that closes instead, or never finishes up, doesn't lock the robot for long.
+    await again(); await tool(key, 'stop'); await news({ state: 'queued' });
+    expect(await state()).toBe('stopped');
+    await again(); await tool(key, 'stop'); expect(await state()).toBe('stopping');
+    db.run('UPDATE trainings SET stopped_at = 1');
+    expect(await state()).toBe('stopped'); expect((await news({ state: 'finished' })).body.go).toBe(false);
+    // A page or command from before this can't finish up, so it is stopped at once.
+    await again({ finishes: undefined });
+    expect((await tool(key, 'stop')).state).toBe('stopped'); expect((await news({ round: 5, brain })).body.go).toBe(false);
+  });
   /** A robot and a training that waits. Skips the tool's short wait for an open page. */
   async function waiting(key: string, name = 'Bot') {
     await tool(key, 'build', { name, like: one.id });
@@ -690,7 +743,7 @@ describe('agents at /mcp', () => {
     const before = db.query('SELECT brain FROM garage').get();
     // Sends the first half, lets the player disconnect the agent, then sends the rest.
     const slow = async (code: string, path: string, body: object) => {
-      const text = JSON.stringify({ runner: 'pc', ...body }), gate = Promise.withResolvers<void>();
+      const text = JSON.stringify({ runner: 'pc', finishes: true, ...body }), gate = Promise.withResolvers<void>();
       const stream = new ReadableStream({ async start(c) { c.enqueue(new TextEncoder().encode(text.slice(0, 5))); await gate.promise; c.enqueue(new TextEncoder().encode(text.slice(5))); c.close(); } });
       const answer = app(new Request(`${ORIGIN}/api/work${path}`, { method: 'POST', headers: { authorization: `Bearer ${code}` }, body: stream }));
       await Bun.sleep(20);

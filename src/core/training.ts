@@ -43,11 +43,9 @@ export class Evaluator {
   dispose() { this.arenas.forEach(a => a.dispose()); }
 
   /** Mean score over the seeds. Every brain of a generation sees the same seeds, so scores are comparable. */
-  score(theta: ArrayLike<number>, seeds: number[]): number {
-    let s = 0;
-    for (const seed of seeds) s += this.episode(theta, seed);
-    return s / seeds.length;
-  }
+  score(theta: ArrayLike<number>, seeds: number[]): number { return this.each(theta, seeds).reduce((s, x) => s + x, 0) / seeds.length; }
+  /** The score for each seed. */
+  each(theta: ArrayLike<number>, seeds: number[]): number[] { return seeds.map(s => this.episode(theta, s)); }
 
   private episode(theta: ArrayLike<number>, seed: number): number {
     const { drill } = this.job, i = seed % this.arenas.length, arena = this.arenas[i], foe = this.foes[i];
@@ -87,6 +85,8 @@ export interface ScorePool {
   setJob(job: EvalJob): Promise<void>;
   /** Scores theta + sigma * sign * noise(seed) for each candidate, and plain theta when seed is null. */
   score(theta: Float32Array, sigma: number, candidates: Candidate[], episodeSeeds: number[]): Promise<number[]>;
+  /** One brain's score for each seed, in the job that was set last. */
+  each(theta: Float32Array, episodeSeeds: number[]): Promise<number[]>;
 }
 export interface Candidate { seed: number | null; sign: 1 | -1 }
 
@@ -98,7 +98,21 @@ export function perturb(theta: ArrayLike<number>, sigma: number, c: Candidate): 
   return out;
 }
 
-export interface Progress { generation: number; score: number; best: number }
+export interface Progress { generation: number; /** Of the brain as it was before this round. */ score: number }
+
+/** Running average of noisy scores. Starts as a plain mean, so that the first score counts no more than the others. */
+export class Average {
+  value = 0;
+  /** Standard error of `value`. Means nothing after a single score. */
+  error = Infinity;
+  private n = 0; private spread = 0; private share = 1;
+  add(x: number): this {
+    const w = Math.max(.15, 1 / ++this.n), d = x - this.value;
+    this.value += w * d; this.spread = (1 - w) * (this.spread + w * d * d); this.share = (1 - w) ** 2 * this.share + w * w;
+    this.error = this.n > 1 ? Math.sqrt(this.spread * this.share / (1 - this.share)) : Infinity;
+    return this;
+  }
+}
 export interface EsOptions { pairs: number; sigma: number; lr: number; episodes: number }
 /** `rivals`: how many sparring partners there are to deal out evenly. Without it chance alone picks them. */
 export type TrainerOptions = EsOptions & { rivals?: number };
@@ -112,8 +126,6 @@ export const AUTO_BASICS = 40;
 /** Evolution strategy: try random nudges to the brain in opposite pairs, then step towards the ones that scored. */
 export class Trainer {
   theta: Float32Array;
-  bestTheta: Float32Array;
-  best = -Infinity;
   generation = 0;
   private m: Float32Array; private v: Float32Array;
   private rng: Rng;
@@ -122,7 +134,7 @@ export class Trainer {
   private deck: number[] = [];
   constructor(pool: ScorePool, brain: Brain, seed: number, opt: Partial<TrainerOptions> = {}) {
     this.pool = pool; this.start = brain; this.opt = { ...DEFAULT_ES, ...opt };
-    this.theta = Float32Array.from(brain.theta); this.bestTheta = this.theta.slice();
+    this.theta = Float32Array.from(brain.theta);
     this.m = new Float32Array(this.theta.length); this.v = new Float32Array(this.theta.length);
     this.rng = new Rng(seed);
   }
@@ -147,7 +159,7 @@ export class Trainer {
     });
   }
 
-  /** One generation. `best` is a running average, so one lucky episode doesn't freeze progress. */
+  /** One generation. */
   async step(): Promise<Progress> {
     const { pairs, sigma, lr, episodes } = this.opt, n = this.theta.length;
     const seed = () => this.rng.int(2 ** 31), seeds = Array.from({ length: pairs }, seed), eps = this.deal(Array.from({ length: episodes }, seed));
@@ -165,23 +177,17 @@ export class Trainer {
       for (let i = 0; i < n; i++) g[i] += w * rng.normal();
     });
     this.generation++;
-    this.smooth = this.generation === 1 ? centre : .85 * this.smooth + .15 * centre;
-    if (this.smooth >= this.best) { this.best = this.smooth; this.bestTheta = this.theta.slice(); }
     const t = this.generation, scale = 1 / (2 * pairs * sigma);
     for (let i = 0; i < n; i++) {
       const gi = g[i] * scale - .002 * this.theta[i];
       this.m[i] = .9 * this.m[i] + .1 * gi; this.v[i] = .99 * this.v[i] + .01 * gi * gi;
       this.theta[i] += lr * (this.m[i] / (1 - .9 ** t)) / (Math.sqrt(this.v[i] / (1 - .99 ** t)) + 1e-8);
     }
-    return { generation: this.generation, score: centre, best: this.best };
+    return { generation: this.generation, score: centre };
   }
-  private smooth = 0;
 
-  /** The newest brain, unless its running average has dropped well below the best one seen. */
-  result(): Brain { return this.brain(this.smooth < this.best - Math.max(1, Math.abs(this.best) * .3) ? 'best' : 'latest'); }
-  /** The brain as it stands now, ready to save. */
-  brain(which: 'latest' | 'best' = 'latest'): Brain {
-    const t = which === 'best' ? this.bestTheta : this.theta;
-    return { motors: this.start.motors, theta: Array.from(t, x => +x.toFixed(4)), version: this.start.version + 1, generations: this.start.generations + this.generation, ...(this.start.net && { net: this.start.net }) };
+  /** The newest brain, ready to save. Whether to keep it is for keep.ts to say. */
+  brain(): Brain {
+    return { motors: this.start.motors, theta: Array.from(this.theta, x => +x.toFixed(4)), version: this.start.version + 1, generations: this.start.generations + this.generation, ...(this.start.net && { net: this.start.net }) };
   }
 }

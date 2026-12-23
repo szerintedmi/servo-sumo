@@ -43,7 +43,18 @@ export async function garageScreen([task, from]: string[] = []): Promise<Screen>
     all = now; draw();
   }
   const back = () => void look().catch(e => console.warn(e));
+  /** A training that is ending is over within a minute or so, and then the robot is free again. */
+  let following = false;
+  /** When a stop was last asked for here. */
+  let asked = -Infinity;
+  async function follow() {
+    if (following) return;
+    following = true;
+    while (!closed && all.some(r => r.training?.stopping)) { await new Promise(ok => setTimeout(ok, 2000)); if (!closed) await look().catch(e => console.warn(e)); }
+    following = false;
+  }
   function draw() {
+    void follow();
     const own = all.filter(r => r.owner === 'me');
     if (!own.length) { welcome(); return; }
     demo?.dispose(); demo = null; welcomed = false;
@@ -80,8 +91,8 @@ export async function garageScreen([task, from]: string[] = []): Promise<Screen>
     const bad = problems(mj, r.design), rated = ranks?.of(r), more = h('button', { type: 'button', class: 'btn dots', 'aria-label': `More for ${r.name}` }, icon('dots'));
     const menu = popMenu(`more-${r.id}`, more, rated?.active ? h('a', { href: results(rated.id) }, 'Results') : null, item('Rename', () => rename(r)), item('Duplicate', () => duplicate(r)), item('Export', () => save(r)), r.training ? null : item('Delete', () => remove(r), 'danger'));
     return banner(r, {
-      rated, results: rated?.active ? results(rated.id) : undefined, note: r.training ? `Your agent is training it: round ${r.training.round} of ${r.training.of}. Until that ends it can't be changed here.` : r.held ? `Its latest state is only in this browser. ${r.held}` : bad.length ? `Can't fight yet: ${bad[0]}` : r.outdated ? untrainedNote(r) : null,
-      body: [h('div', { class: 'row way' }, r.training ? [h('button', { type: 'button', class: 'btn', 'aria-label': `Stop training ${r.name}`, onclick: () => void stop(r) }, 'Stop training'), h('a', { class: 'btn', href: `#/arena/${r.id}`, 'aria-label': `Fight ${r.name}` }, 'Fight')] : steps(r, { built: !bad.length, trained: trained(r.brain), ranked: !!rated?.active }), more), menu],
+      rated, results: rated?.active ? results(rated.id) : undefined, note: r.training?.stopping ? 'Its training is ending: a last check of what it learned. This can take a minute.' : r.training ? `Your agent is training it: round ${r.training.round} of ${r.training.of}. Until that ends it can't be changed here.` : r.held ? `Its latest state is only in this browser. ${r.held}` : bad.length ? `Can't fight yet: ${bad[0]}` : r.outdated ? untrainedNote(r) : null,
+      body: [h('div', { class: 'row way' }, r.training ? [stopButton(r), h('a', { class: 'btn', href: `#/arena/${r.id}`, 'aria-label': `Fight ${r.name}` }, 'Fight')] : steps(r, { built: !bad.length, trained: trained(r.brain), ranked: !!rated?.active }), more), menu],
     });
   }
 
@@ -108,8 +119,16 @@ export async function garageScreen([task, from]: string[] = []): Promise<Screen>
     try { await store.update(r.id, { name }); } catch (e) { toast(`Could not rename it. ${message(e)}`, true); }
     await refresh();
   }
-  async function stop(r: RobotRecord) {
-    try { await store.stop(r.id); await refresh(); toast(`The training of ${r.name} is stopped. What was saved so far is kept.`); } catch (e) { toast(message(e), true); }
+  /** While a training is ending, the button ends it at once instead. It takes that button's place, so a double click must not reach it. */
+  function stopButton(r: RobotRecord) {
+    const now = !!r.training?.stopping, wait = now ? asked + 1500 - performance.now() : 0;
+    const b = h('button', { type: 'button', class: 'btn', disabled: wait > 0, 'aria-label': `Stop training ${r.name}${now ? ' without the check' : ''}`, onclick: () => void stop(r, b) }, now ? 'Stop without the check' : 'Stop training');
+    if (wait > 0) setTimeout(() => { b.disabled = false; }, wait);
+    return b;
+  }
+  async function stop(r: RobotRecord, button: HTMLButtonElement) {
+    button.disabled = true; asked = performance.now();
+    try { await store.stop(r.id, r.training!.id, !!r.training!.stopping); await refresh(); if (!all.find(x => x.id === r.id)?.training) toast(`The training of ${r.name} is stopped. What was saved so far is kept.`); } catch (e) { button.disabled = false; toast(message(e), true); }
   }
   async function duplicate(r: RobotRecord) {
     const copy = await store.create({ name: copyName(r.name), design: r.design, brain: r.brain });

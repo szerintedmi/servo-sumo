@@ -1,7 +1,8 @@
 import type { Database } from 'bun:sqlite';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { Design } from '../src/core/design.ts';
-import type { Lesson, Plan } from '../src/core/lessons.ts';
+import { type Check, verdict } from '../src/core/keep.ts';
+import type { Began, Lesson, Plan } from '../src/core/lessons.ts';
 import type { Fighter } from '../src/core/match.ts';
 import { robotXml } from '../src/core/mjcf.ts';
 import { type Brain, newBrain } from '../src/core/policy.ts';
@@ -14,11 +15,12 @@ import { Refused } from './ranked.ts';
 
 /** A robot in a player's garage, which their browsers and agents share. `id` is its source in the ranking. */
 export interface Kept { id: string; name: string; design: Design; brain: Brain }
-type State = 'queued' | 'running' | 'finished' | 'stopped' | 'failed';
-interface Row { player_id: string; token: string; seen_at: number; id: string; robot: string; course: string; lesson: Lesson; of: number; round: number; saved: number; drill: string; score: number | null; average: number | null; seconds: number; state: State; error: string | null; runner: string | null; beat_at: number }
-interface Course { plan: Plan; sparring: Fighter[]; options: Partial<EsOptions> }
+/** stopping: asked to stop, and still checking what it learned. */
+type State = 'queued' | 'running' | 'stopping' | 'finished' | 'stopped' | 'failed';
+interface Row { player_id: string; token: string; seen_at: number; id: string; robot: string; course: string; lesson: Lesson; of: number; round: number; saved: number; drill: string; score: number | null; average: number | null; seconds: number; state: State; error: string | null; result: string | null; runner: string | null; beat_at: number; stopped_at: number; finishes: number }
+interface Course { plan: Plan; sparring: Fighter[]; options: Partial<EsOptions>; /** Where the drill that is under way began, for the check at the end. */ began?: Began }
 /** A round can take a minute on a slow computer. After this long without news, another one may take over. */
-const SILENT_MS = 180_000, TOKEN_MS = 86_400_000;
+const SILENT_MS = 180_000, /** How long a training that is asked to stop may take to finish up. */ STOP_MS = 180_000, TOKEN_MS = 86_400_000;
 
 const newToken = () => randomBytes(32).toString('base64url'), ACTIVE = "state IN ('queued', 'running')";
 
@@ -27,7 +29,7 @@ const newToken = () => randomBytes(32).toString('base64url'), ACTIVE = "state IN
  * computer that agent uses, so whoever is training loses the job too. It waits, from its last checkpoint, for a new link.
  */
 export function revokeTraining(db: Database, player: string) {
-  db.query(`UPDATE trainings SET token = ?, runner = NULL, round = CASE WHEN ${ACTIVE} THEN saved ELSE round END, state = CASE WHEN ${ACTIVE} THEN 'queued' ELSE state END WHERE player_id = ?`).run(newToken(), player);
+  db.query(`UPDATE trainings SET token = ?, runner = NULL, round = CASE WHEN ${ACTIVE} THEN saved ELSE round END, state = CASE WHEN ${ACTIVE} THEN 'queued' WHEN state = 'stopping' THEN 'stopped' ELSE state END WHERE player_id = ?`).run(newToken(), player);
 }
 /**
  * Brings a guest's training into an account, after the robots. The account has room for one: one still under way counts for
@@ -58,7 +60,7 @@ export class Garage {
         reset.add(`${r.player_id} ${r.id}`);
       }
       for (const t of this.db.query('SELECT player_id, robot, course FROM trainings').all() as Record<string, string>[]) {
-        if (reset.has(`${t.player_id} ${t.robot}`) || !this.db.query('SELECT 1 FROM garage WHERE player_id = ? AND id = ?').get(t.player_id, t.robot) || (JSON.parse(t.course) as Course).sparring.some(f => old(f.brain))) this.db.query('DELETE FROM trainings WHERE player_id = ?').run(t.player_id);
+        if (reset.has(`${t.player_id} ${t.robot}`) || !this.db.query('SELECT 1 FROM garage WHERE player_id = ? AND id = ?').get(t.player_id, t.robot) || (JSON.parse(t.course) as Course).sparring.some(f => old(f.brain)) || old((JSON.parse(t.course) as Course).began?.brain ?? null)) this.db.query('DELETE FROM trainings WHERE player_id = ?').run(t.player_id);
       }
     })();
   }
@@ -122,12 +124,16 @@ export class Garage {
   covered(player: string, safe: Record<string, unknown>) { return this.list(player).every(r => Object.hasOwn(safe, r.id) && safe[r.id] === r.rev); }
   private unlocked(player: string, id: string) { if (this.busy(player) === id) throw new Refused(423, 'Your agent is training this robot. Wait until that is finished, or stop it in the garage.'); }
   /** The training under way. */
-  now(player: string): { robot: string; round: number; of: number } | null { const r = this.row(player); return r && this.busy(player) ? { robot: r.robot, round: r.round, of: r.of } : null; }
+  now(player: string): { id: string; robot: string; round: number; of: number; stopping?: true } | null { const r = this.row(player); return r && this.busy(player) ? { id: r.id, robot: r.robot, round: r.round, of: r.of, ...(r.state === 'stopping' && { stopping: true as const }) } : null; }
 
   // ---- training
-  private row(player: string) { return this.db.query('SELECT * FROM trainings WHERE player_id = ?').get(player) as Row | null; }
+  private row(player: string): Row | null {
+    const r = this.db.query('SELECT * FROM trainings WHERE player_id = ?').get(player) as Row | null;
+    // Whoever was to finish up never did.
+    return r?.state === 'stopping' && Date.now() - r.stopped_at > STOP_MS ? { ...r, state: 'stopped' } : r;
+  }
   /** The robot that is being trained, or waits for it. */
-  busy(player: string): string | null { const r = this.row(player); return r && (r.state === 'queued' || r.state === 'running') ? r.robot : null; }
+  busy(player: string): string | null { const r = this.row(player); return r && (r.state === 'queued' || r.state === 'running' || r.state === 'stopping') ? r.robot : null; }
   start(player: string, robot: Kept, lesson: Lesson, course: Course) {
     if (this.busy(player)) throw new Problem('A training is already under way. Wait for it, or stop it first.');
     // The same code goes on working while somebody uses it, so an open page picks up the next training too.
@@ -144,11 +150,14 @@ export class Garage {
       if (now - r.seen_at >= TOKEN_MS) r.token = newToken();
       this.db.query('UPDATE trainings SET token = ?, seen_at = ? WHERE player_id = ?').run(r.token, now, player);
     }
-    return { token: r.token, waiting, robot: this.find(player, r.robot)?.name ?? null, state: r.state, lesson: r.lesson, drill: r.drill, round: r.round, saved: r.saved, of: r.of, score: r.score, average: r.average, seconds: r.seconds, error: r.error };
+    return { token: r.token, waiting, robot: this.find(player, r.robot)?.name ?? null, state: r.state, lesson: r.lesson, drill: r.drill, round: r.round, saved: r.saved, of: r.of, score: r.score, average: r.average, seconds: r.seconds, error: r.error, result: r.result };
   }
-  stop(player: string) {
+  /** Whoever trains gets to check what to keep. With `force`, or if nobody is at it who can do that, the training ends at once with what was saved. */
+  stop(player: string, force = false) {
     if (!this.busy(player)) throw new Problem('Nothing is training.');
-    this.db.query("UPDATE trainings SET state = 'stopped' WHERE player_id = ?").run(player);
+    const r = this.row(player)!, now = Date.now();
+    if (r.state === 'stopping' && !force) return;
+    this.db.query('UPDATE trainings SET state = ?, stopped_at = ? WHERE player_id = ?').run(!force && r.state === 'running' && r.finishes && now - r.beat_at <= SILENT_MS ? 'stopping' : 'stopped', now, player);
   }
 
   /** The player behind a training code. All it can do is train what their agent asked for. */
@@ -158,32 +167,45 @@ export class Garage {
     return r?.player_id ?? null;
   }
   /** `game`: what the runner was made for, if it knows. One for another game gets no job, and learns why from the answer. */
-  claim(player: string, runner: string, game?: unknown): Claim {
+  claim(player: string, runner: string, game?: unknown, finishes = false): Claim {
     const r = this.row(player), now = Date.now(), none = (busy = false) => ({ job: null, busy, game: this.game });
     if (game !== undefined && game !== this.game) return none();
     if (!r || (r.state !== 'queued' && r.state !== 'running')) return none();
     if (r.state === 'running' && r.runner !== runner && now - r.beat_at < SILENT_MS) return none(true);
     const robot = this.find(player, r.robot);
     if (!robot) return none();
-    this.db.query("UPDATE trainings SET state = 'running', runner = ?, beat_at = ?, round = saved WHERE player_id = ?").run(runner, now, player);
+    this.db.query("UPDATE trainings SET state = 'running', runner = ?, beat_at = ?, round = saved, finishes = ? WHERE player_id = ?").run(runner, now, +finishes, player);
     return { job: { id: r.id, robot: robot.name, of: r.of, done: r.saved, design: robot.design, brain: robot.brain, ...JSON.parse(r.course) as Course }, game: this.game };
   }
-  /** News from whoever does the training. `go` is false if it was refused and should stop: the agent stopped it, or another computer took over. */
-  report(player: string, id: string, v: Record<string, unknown>): { go: boolean } {
+  /** News from whoever does the training. `go` is false if it was refused, because the training is over or another computer took over. `stop`: finish up, check and send what to keep. */
+  report(player: string, id: string, v: Record<string, unknown>): { go: boolean; stop?: true } {
     const r = this.row(player);
-    if (!r || r.id !== id || r.state !== 'running' || r.runner !== v.runner) return { go: false };
+    if (!r || r.id !== id || (r.state !== 'running' && r.state !== 'stopping') || r.runner !== v.runner) return { go: false };
     const num = (x: unknown, max = 1e9) => (typeof x === 'number' && Number.isFinite(x) && Math.abs(x) <= max ? x : null), whole = (x: unknown, max: number) => (Number.isInteger(x) && num(x, max) !== null && (x as number) >= 0 ? x as number : null);
-    const round = whole(v.round, r.of) ?? r.round, state = v.state === 'finished' || v.state === 'failed' || v.state === 'queued' ? v.state : 'running';
-    let saved = r.saved;
+    const round = whole(v.round, r.of) ?? r.round, stopping = r.state === 'stopping';
+    const state: State = v.state === 'failed' ? 'failed' : v.state === 'finished' || v.state === 'queued' ? (stopping ? 'stopped' : v.state) : r.state;
+    let saved = r.saved, result = r.result;
+    const kept = whole(v.kept, round);
     if (v.brain !== undefined) {
-      const robot = this.get(player, r.robot), brain = v.brain as Brain, bad = brainProblem(brain);
-      if (bad || JSON.stringify(brain.motors) !== JSON.stringify(robot.brain.motors) || JSON.stringify(brain.net) !== JSON.stringify(robot.brain.net)) throw new Problem(bad ?? 'This brain belongs to another robot.');
+      const robot = this.get(player, r.robot), b = v.brain as Brain, bad = brainProblem(b);
+      if (bad || JSON.stringify(b.motors) !== JSON.stringify(robot.brain.motors) || JSON.stringify(b.net) !== JSON.stringify(robot.brain.net)) throw new Problem(bad ?? 'This brain belongs to another robot.');
       // Only the known fields, as everywhere.
-      this.put(player, { ...robot, brain: { motors: brain.motors, theta: brain.theta, version: brain.version, generations: brain.generations, ...(robot.brain.net && { net: robot.brain.net }) } });
-      saved = round;
+      const brain = { motors: b.motors, theta: b.theta, version: b.version, generations: b.generations, ...(robot.brain.net && { net: robot.brain.net }) };
+      // The first news of a drill: the garage still has the brain it began with. Sent along, it would make the request twice as big.
+      const began = v.began === r.saved ? { brain: robot.brain, round: r.saved } : null;
+      // Together, so that whoever takes over never finds one without the other.
+      this.db.transaction(() => {
+        this.put(player, { ...robot, brain });
+        if (began) this.db.query('UPDATE trainings SET course = ? WHERE player_id = ?').run(JSON.stringify({ ...JSON.parse(r.course) as Course, began }), player);
+        this.db.query('UPDATE trainings SET saved = ? WHERE player_id = ?').run(kept ?? round, player);
+      })();
+      saved = kept ?? round;
     }
-    this.db.query('UPDATE trainings SET round = ?, saved = ?, drill = ?, score = ?, average = ?, seconds = ?, state = ?, error = ?, beat_at = ? WHERE player_id = ?')
-      .run(state === 'queued' ? saved : round, saved, ['move', 'push', 'spar'].includes(v.drill as string) ? v.drill as string : r.drill, num(v.score) ?? r.score, num(v.average) ?? r.average, whole(v.seconds, 1e9) ?? r.seconds, state, state === 'failed' ? String(v.error ?? '').slice(0, 200) : null, Date.now(), player);
-    return { go: true };
+    // Put into words here, so that only numbers come from outside.
+    const c = v.check as Record<keyof Check, unknown> | null | undefined, n = [c?.fights, c?.before, c?.now].map(x => num(x));
+    if (v.state === 'finished' && c && kept !== null && n.every(x => x !== null)) result = verdict({ drill: c.drill === 'spar' ? 'spar' : 'move', fights: n[0]!, before: n[1]!, now: n[2]!, clear: c.clear === true, back: c.back === true }, kept, round);
+    this.db.query('UPDATE trainings SET round = ?, saved = ?, drill = ?, score = ?, average = ?, seconds = ?, state = ?, error = ?, result = ?, beat_at = ? WHERE player_id = ?')
+      .run(v.state === 'queued' ? saved : round, saved, ['move', 'push', 'spar'].includes(v.drill as string) ? v.drill as string : r.drill, num(v.score) ?? r.score, num(v.average) ?? r.average, whole(v.seconds, 1e9) ?? r.seconds, state, state === 'failed' ? String(v.error ?? '').slice(0, 200) : null, result, Date.now(), player);
+    return { go: true, ...(stopping && { stop: true as const }) };
   }
 }

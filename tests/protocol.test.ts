@@ -77,7 +77,13 @@ describe('a real worker', () => {
     const t = new Trainer(pool, brain, 3, { ...DRILL_ES.spar, pairs: 4 }), p = await t.step();
     // A fight counts for its result only, from -6 for a fast loss to 6 for a fast win.
     expect(Math.abs(p.score)).toBeLessThanOrEqual(6);
-    expect(t.result()).toMatchObject({ motors: brain.motors, generations: brain.generations + 1 });
+    expect(t.brain()).toMatchObject({ motors: brain.motors, generations: brain.generations + 1 });
+  });
+  it('scores one brain in many fights the same, however many workers share them', async () => {
+    const theta = Float32Array.from(brain.theta), seeds = [1, 2, 3, 4, 5], one = new WorkerPool([local()]), two = new WorkerPool([local(), local()]);
+    await Promise.all([one.setJob(spar), two.setJob(spar)]);
+    const scores = await one.each(theta, seeds);
+    expect(scores).toHaveLength(5); expect(await two.each(theta, seeds)).toEqual(scores);
   });
   it('says so when it is asked to score before it has a job', async () => {
     await expect(new WorkerPool([local()]).score(new Float32Array(3), .1, cands(1), [1])).rejects.toThrow('no training job set');

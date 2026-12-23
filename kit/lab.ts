@@ -9,6 +9,7 @@ import { type Design, designStats, validateDesign } from '../src/core/design.ts'
 import { HOUSE } from '../src/core/house.ts';
 import { type Fighter, Match } from '../src/core/match.ts';
 import { robotXml } from '../src/core/mjcf.ts';
+import { verdict } from '../src/core/keep.ts';
 import { lessonPlan, type Plan, teach } from '../src/core/lessons.ts';
 import { loadPhysics } from '../src/core/physics.ts';
 import { adaptBrain, type Brain, type Net, newBrain, paramCount, STANDARD_NET } from '../src/core/policy.ts';
@@ -31,7 +32,7 @@ const motors = (d: Design) => robotXml(d, 'a').motors;
 const fitted = (r: Robot): Fighter => ({ design: r.design, brain: r.brain ? adaptBrain(r.brain, motors(r.design), 1) : newBrain(motors(r.design), 1) });
 const HOUSE_BRAINS = (houseFile as { robots: Record<string, { brain: Brain }> }).robots;
 
-interface Run { robot: string; /** The robot's own id: another program may rename it meanwhile. */ id?: string; lesson: string; drill: Drill; round: number; of: number; score: number | null; average: number | null; seconds: number; state: 'running' | 'finished' | 'stopped' | 'failed'; error?: string }
+interface Run { robot: string; /** The robot's own id: another program may rename it meanwhile. */ id?: string; lesson: string; drill: Drill; round: number; of: number; score: number | null; average: number | null; seconds: number; state: 'running' | 'finished' | 'stopped' | 'failed'; /** Which brain was kept in the end, and why. */ result?: string; saved_rounds?: number; error?: string }
 
 /** The garage on this computer: robots as files, practice fights and training. */
 export class Lab {
@@ -243,7 +244,8 @@ export class Lab {
       await teach(pool, { design, brain, plan, sparring, options }, {
         stopped: () => this.halt,
         lap: l => { Object.assign(run, l, { seconds: Math.round((performance.now() - from) / 1000) }); },
-        keep: b => { seen = this.checkpoint(run, robot.id, seen, b); },
+        keep: (b, round) => { seen = this.checkpoint(run, robot.id, seen, b); run.saved_rounds = round; },
+        checked: (c, b, kept) => { if (c.back) seen = this.checkpoint(run, robot.id, seen, b); run.saved_rounds = kept; run.result = verdict(c, kept, run.round); },
       });
       run.state = this.halt ? 'stopped' : 'finished';
     } catch (e) { run.state = 'failed'; run.error = (e as Error).message; } finally { pool.dispose(); this.pool = null; }
@@ -257,7 +259,8 @@ export class Lab {
   }
   async stop() {
     if (this.run?.state !== 'running') throw new Problem('Nothing is training.');
-    this.halt = true; this.pool?.dispose();
+    // The round it is in ends first, and then the check of what to keep. Both need the workers.
+    this.halt = true;
     await this.done;
     return { ...this.run };
   }

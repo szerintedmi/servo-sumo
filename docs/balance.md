@@ -166,6 +166,34 @@ best brain, averaged over two seeds. In mixed training they met 12 house robots,
 - **Sparring with only three rivals teaches tricks for those three.** After 1000 rounds Crab won 13 to 56% against them, and only
   16 to 23% against everyone else, with either brain. There the standard brain learned faster.
 
+## Which brain training keeps
+
+Training used to go back to an older brain when its running average fell. That average began at the first round's score, so
+a lucky first round could bring back the starting brain. `scripts/keep-rule.ts` compared other rules on the same 18 runs: six
+cases, three training seeds each, stopped after 25, 50 and 100 rounds. Average win rates of the brain each rule keeps, in 640
+separate fights a brain (about ±4 points for one brain):
+
+| Rule | Trained (Dozer, Mantis) | New fist (Dozer) | New (Knocker) | Steps far too big (Dozer) | 5+ points worse than at the start |
+|---|---:|---:|---:|---:|---:|
+| Old rule | 57.3 | 32.8 | 44.3 | 20.6 | 3 of 54 |
+| Always the newest | 58.1 | 33.1 | 45.9 | 14.0 | 8 of 54 |
+| Repaired running average | 58.3 | 33.1 | 45.5 | 15.3 | 8 of 54 |
+| **Newest, unless clearly worse than the start in equal fights** | 58.1 | 33.1 | 45.9 | 22.9 | 0 of 54 |
+| The same, or back to the halfway brain | 58.1 | 33.1 | 45.9 | 22.7 | 0 of 54 |
+| Best of start, half and newest in 160 fights | 57.9 | 32.8 | 45.4 | 22.9 | 0 of 54 |
+| Average of the last 10 brains | 57.8 | 33.7 | 46.6 | 14.1 | 6 of 54 |
+
+- **The game keeps the newest, and checks it when training ends** (`src/core/keep.ts`). Both brains play the same 160 fights, and
+  160 more if the newest is behind. It goes back only if the newest is 2.33 standard errors worse. Sparring is judged
+  by wins, draws counting half, as players are told. Judging by the scores, where fast wins count more, did no better.
+- **The old rule went back in 25 of 54 cases.** On average that cost little, but it threw away up to 8 points.
+- **Going back to the halfway brain as well gained nothing here.** So a long training that goes wrong late is only compared with its start.
+- **A check of 320 fights for each of both brains takes about 2 rounds of sparring,** and half of that if the newest isn't behind.
+- **Move and push are checked by their own scores,** because the player chose to practise that. Fifty rounds of moving did not
+  clearly change how Dozer fights. This is the only robot tried, and the check by its own score was not part of the comparison.
+- **Averaging the last brains looks promising** for new robots and new parts, by about a point. That is within the noise.
+- Stops of one run are not independent, and nothing was run for longer than 100 rounds.
+
 ## Watch next
 
 - **Wrecking can grow with training.** With the stronger spinner, five more league rounds took Twister from wrecking its rival

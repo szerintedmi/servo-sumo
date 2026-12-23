@@ -25,11 +25,11 @@ export interface Local {
 /** The garage on the server. Methods fail with a `status` if the server answered, and without one if it can't be reached. */
 export interface Remote {
   /** `left`: players who may have been deleted. `gone`: those who were. */
-  list(left: string[]): Promise<{ gone: string[]; player: Owner | null; robots: { id: string; rev: string }[]; training: { robot: string; round: number; of: number } | null }>;
+  list(left: string[]): Promise<{ gone: string[]; player: Owner | null; robots: { id: string; rev: string }[]; training: { id: string; robot: string; round: number; of: number; stopping?: true } | null }>;
   get(id: string): Promise<Pick<RobotRecord, 'name' | 'design' | 'brain' | 'createdAt'> & { rev: string }>;
   put(id: string, robot: string, base: string | null, player: string): Promise<{ rev: string }>;
   remove(id: string, base: string, player: string): Promise<unknown>;
-  stop(id: string, player: string): Promise<unknown>;
+  stop(id: string, training: string, player: string, now: boolean): Promise<unknown>;
 }
 const statusOf = (e: unknown) => (e as { status?: number }).status;
 const CHANGED = 409, LOCKED = 423;
@@ -58,14 +58,14 @@ const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b
  * there is one. If a robot was changed both here and elsewhere in the meantime, both versions stay.
  */
 export class SyncedStore implements RobotStore {
-  private training: { robot: string; round: number; of: number } | null = null;
+  private training: { id: string; robot: string; round: number; of: number; stopping?: true } | null = null;
   private local: Local;
   private remote: Remote;
   private house: Promise<RobotRecord[]>;
   constructor(local: Local, remote: Remote, house: Promise<RobotRecord[]>) { this.local = local; this.remote = remote; this.house = house; }
 
   private async mine() { const me = this.local.owner?.id ?? null; return (await this.local.all()).filter(r => (r.player ?? null) === me && !r.deleted); }
-  private show = (r: Saved): RobotRecord => ({ ...readable(r), ...(this.training?.robot === r.id && { training: { round: this.training.round, of: this.training.of } }) });
+  private show = (r: Saved): RobotRecord => ({ ...readable(r), ...(this.training?.robot === r.id && { training: { id: this.training.id, round: this.training.round, of: this.training.of, ...(this.training.stopping && { stopping: true as const }) } }) });
 
   async robots(): Promise<RobotRecord[]> {
     const [mine, house] = await Promise.all([this.local.alone(async () => { await this.sync(); return this.mine(); }), this.house]);
@@ -133,7 +133,7 @@ export class SyncedStore implements RobotStore {
       await this.local.delete(id);
     });
   }
-  async stop(id: string) { const me = this.local.owner; if (me) await this.remote.stop(id, me.id); }
+  async stop(id: string, training: string, now = false) { const me = this.local.owner; if (me) await this.remote.stop(id, training, me.id, now); }
   async leave() { await this.local.alone(async () => { this.local.owner = null; this.training = null; }); }
   async release(forget: (safe: Record<string, string>) => Promise<unknown>) {
     await this.local.alone(async () => {

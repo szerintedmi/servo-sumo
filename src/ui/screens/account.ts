@@ -1,3 +1,4 @@
+import { connectAgent } from '../agent.ts';
 import { store } from '../../store/index.ts';
 import { nameField, PROVIDER, readName, refreshAccount, returnTo, saveName, signIn, whoami } from '../account.ts';
 import { ask, fill, h, message, toast } from '../dom.ts';
@@ -40,7 +41,7 @@ export async function accountScreen([step]: string[]): Promise<Screen> {
   async function drawApps() {
     const list = await online.apps();
     fill(apps, list.length ? h('ul', { class: 'my-robots' }, list.map(a => h('li', {}, h('div', { class: 'who' }, h('span', {}, a.name, h('small', {}, `${['localhost', '127.0.0.1', '[::1]'].includes(a.host) ? 'On a computer' : a.host}, since ${new Date(a.since).toLocaleDateString()}.`))),
-      h('button', { type: 'button', class: 'btn small', 'aria-label': `Disconnect ${a.name}`, onclick: () => void disconnect(a) }, 'Disconnect')))) : h('p', { class: 'quiet' }, 'None. "Connect your agent" in the garage shows how.'));
+      h('button', { type: 'button', class: 'btn small', 'aria-label': `Disconnect ${a.name}`, onclick: () => void disconnect(a) }, 'Disconnect')))) : h('p', { class: 'quiet' }, 'None yet.'));
   }
   async function disconnect(a: { id: string; name: string }) {
     try { await online.disconnect(a.id, p!.id); await drawApps(); toast(`${a.name} is disconnected.`); } catch (e) { toast(message(e), true); }
@@ -60,7 +61,7 @@ export async function accountScreen([step]: string[]): Promise<Screen> {
       h('section', {}, h('h2', {}, 'Sign-in'), h('p', {}, guest ? 'You are playing as a guest. If this browser forgets you, your garage and your place on the leaderboard are lost.' : `You sign in with ${p.linked.map(x => PROVIDER[x]).join(' or ')}.`),
         guest && me.providers.length ? h('button', { type: 'button', class: 'btn', onclick: () => void signIn() }, 'Sign in to keep your robots') : null),
       h('section', {}, h('h2', {}, 'Robots on the leaderboard'), robots),
-      h('section', {}, h('h2', {}, 'Connected agents'), apps),
+      h('section', {}, h('h2', {}, 'Connected agents'), apps, h('button', { type: 'button', class: 'btn', onclick: () => void connectAgent() }, 'Connect your agent')),
       h('section', {}, h('h2', {}, 'Delete account'), h('p', {}, 'Removes you, your robots on the leaderboard and the server\'s copy of your garage for good. The garage stays in this browser.'), h('button', { type: 'button', class: 'btn danger', onclick: () => void forget() }, 'Delete account'))),
   };
 }

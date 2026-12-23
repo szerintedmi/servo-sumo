@@ -61,6 +61,9 @@ test('a guest fights, finds the robot on the leaderboard, and manages the accoun
   await page.getByRole('button', { name: 'Save name' }).click();
   await expect(page.getByRole('button', { name: 'Account: Hanako' })).toBeVisible();
   await page.screenshot({ path: 'test-results/account.png', fullPage: true });
+  await page.locator('.account').getByRole('button', { name: 'Connect your agent' }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Connect your agent' })).toBeVisible();
+  await page.getByRole('button', { name: 'Done' }).click();
   await page.getByRole('button', { name: 'Take Onna off the leaderboard' }).click();
   await expect(page.getByText('Off the leaderboard until its next ranked fight')).toBeVisible();
   await page.getByRole('link', { name: 'Leaderboard', exact: true }).click();

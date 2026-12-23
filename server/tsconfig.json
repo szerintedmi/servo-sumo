@@ -1,5 +1,6 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": { "types": ["bun"], "erasableSyntaxOnly": false, "lib": ["ES2023", "DOM", "DOM.Iterable", "WebWorker"] },
-  "include": [".", "../tests/server", "../scripts/backup-db.ts"]
+  "include": [".", "../tests/server", "../scripts/backup-db.ts"],
+  "exclude": []
 }

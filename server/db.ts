@@ -13,7 +13,7 @@ CREATE INDEX identities_player ON identities(player_id);
 -- The cookie's hash, so a leaked database can't be used to sign in.
 CREATE TABLE sessions (hash TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(id) ON DELETE CASCADE, expires_at INTEGER NOT NULL) STRICT;
 CREATE INDEX sessions_player ON sessions(player_id);
--- player_id is null for house robots. ready: its current version may fight under the current game.
+-- player_id is null for built-in robots. ready: its current version may fight under the current game.
 CREATE TABLE robots (
   id TEXT PRIMARY KEY, player_id TEXT REFERENCES players(id) ON DELETE CASCADE, name TEXT NOT NULL, version_id TEXT NOT NULL,
   elo REAL NOT NULL, wins INTEGER NOT NULL DEFAULT 0, losses INTEGER NOT NULL DEFAULT 0, draws INTEGER NOT NULL DEFAULT 0, matches INTEGER NOT NULL DEFAULT 0,
@@ -91,6 +91,9 @@ CREATE TABLE trainings (
 -- brain can be the JSON null: a robot from the website that was never trained.
 ALTER TABLE garage ADD COLUMN rev TEXT NOT NULL DEFAULT '';
 UPDATE garage SET rev = lower(hex(randomblob(16)));
+`, `
+-- Counted before every fight in the background.
+CREATE INDEX fights_glitch ON fights(game, a_version, b_version) WHERE reason = 'glitch';
 `];
 
 export function openDb(path: string): Database {

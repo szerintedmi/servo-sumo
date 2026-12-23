@@ -71,7 +71,7 @@ export class Lab {
   }
   mine(name: string): Own { return this.lock.run(() => this.open(name)); }
   private open(name: string): Own {
-    if (!existsSync(this.path(name))) throw new Problem(`There is no "${name}" in your garage.${HOUSE.some(h => h.id === name) ? ` It is a house robot: copy it with build and "like": "${name}".` : ''} You have: ${this.names().join(', ') || 'nothing yet'}.`);
+    if (!existsSync(this.path(name))) throw new Problem(`There is no "${name}" in your garage.${HOUSE.some(h => h.id === name) ? ` It is a built-in robot: copy it with build and "like": "${name}".` : ''} You have: ${this.names().join(', ') || 'nothing yet'}.`);
     const path = this.path(name), r = this.read(path), id = this.idAt(path);
     if (id) return { ...r, id };
     // Put there by hand, or from before robots had ids.
@@ -79,7 +79,7 @@ export class Lab {
     this.write(path, own);
     return own;
   }
-  /** Any robot by name: a house robot, one of yours, "rival/name" or a file. */
+  /** Any robot by name: a built-in robot, one of yours, "rival/name" or a file. */
   find(ref: string): Robot {
     const h = HOUSE.find(x => x.id === ref);
     if (h) return { name: h.name, design: h.design, brain: HOUSE_BRAINS[h.id]?.brain ?? null };
@@ -103,7 +103,7 @@ export class Lab {
   private move(name: string, to: string) {
     const r = this.mine(name), as = cleanName(to), from = this.path(name), path = this.path(as);
     this.idle(name);
-    if (HOUSE.some(h => h.id === slug(as))) throw new Problem('A house robot has that name. Choose another.');
+    if (HOUSE.some(h => h.id === slug(as))) throw new Problem('A built-in robot has that name. Choose another.');
     if (path !== from && existsSync(path)) throw new Problem(`There already is a "${slug(as)}" in your garage.`);
     renameSync(from, path);
     this.write(path, { ...r, name: as });
@@ -138,7 +138,7 @@ export class Lab {
   }
   private make(a: Parameters<Lab['build']>[0]): { r: Own; path: string } {
     const name = cleanName(a.name), path = this.path(name);
-    if (HOUSE.some(h => h.id === slug(name))) throw new Problem('A house robot has that name. Choose another.');
+    if (HOUSE.some(h => h.id === slug(name))) throw new Problem('A built-in robot has that name. Choose another.');
     this.idle(name);
     if (a.design && a.like) throw new Problem('Give a design or "like", not both.');
     // Starting over needs nothing from the old file, which may be from before an update and no longer readable.
@@ -160,7 +160,7 @@ export class Lab {
   async robot(name: string) { const r = this.find(name); return { ...await this.describe(r, existsSync(this.path(name)) ? this.path(name) : undefined), design: r.design }; }
   async import(file: string, name?: string) {
     const r = this.read(file), as = { ...r, name: name ? cleanName(name) : r.name };
-    if (HOUSE.some(h => h.id === slug(as.name))) throw new Problem('A house robot has that name. Give it another.');
+    if (HOUSE.some(h => h.id === slug(as.name))) throw new Problem('A built-in robot has that name. Give it another.');
     const path = this.path(as.name), own = this.lock.run(() => {
       this.idle(as.name);
       // A brain trained elsewhere comes back to its robot this way, so a robot of that name stays the same one.

@@ -7,7 +7,7 @@ export type Args = Record<string, any>;
 export interface Command<T = Lab> { name: string; about: string; args: Record<string, Arg>; needs?: string[]; /** Command line only: which arguments may be given without their name. */ plain?: string[]; /** For MCP clients: it changes nothing, or it takes something away. */ kind?: 'reads' | 'removes'; run(on: T, a: Args): Promise<unknown> }
 
 const NAME: Arg = { type: 'string', description: 'Name of a robot in your garage.' };
-const AGAINST: Arg = { type: 'array', items: { type: 'string' }, description: 'Who to face: house robots ("dozer"), your own robots, saved rivals ("rival/some-name") or paths of robot files. Default: every house robot.' };
+const AGAINST: Arg = { type: 'array', items: { type: 'string' }, description: 'Who to face: built-in robots ("dozer"), your own robots, saved rivals ("rival/some-name") or paths of robot files. Default: every built-in robot.' };
 const count = (description: string, minimum: number, maximum: number): Arg => ({ type: 'integer', description, minimum, maximum });
 
 /** Everything the command line can do. It and the guide are made from this list. The MCP server has its own: server/agent.ts. */
@@ -22,7 +22,7 @@ export const COMMANDS: Command[] = [
     args: {
       name: { type: 'string', description: 'Up to 24 characters. An existing name changes that robot.' },
       design: { type: 'object', description: 'The part tree: {"root": {"type": "core", "size": "m", "slots": {...}}}. See the guide.' },
-      like: { type: 'string', description: 'Instead of a design: copy this robot, with its training. A house robot is a good start.' },
+      like: { type: 'string', description: 'Instead of a design: copy this robot, with its training. A built-in robot is a good start.' },
       fresh: { type: 'boolean', description: 'Forget all training and start with an untrained brain.' },
       brain: { type: 'string', enum: ['standard', 'big'], description: 'With fresh or a new design: the size of the brain. standard has one layer of 16 units. big has two of 32 and needs far more training, 2000 rounds or more of sparring. Default: standard.' },
       net: { type: 'object', description: 'Instead of brain, for a custom one: the shape of its network, such as {"hidden": [64], "activation": "relu", "memory": 4}. The guide has the limits.' },
@@ -33,8 +33,8 @@ export const COMMANDS: Command[] = [
     name: 'rename', plain: ['name', 'to'], needs: ['name', 'to'], about: 'Gives a robot in your garage another name. It stays the same robot, also in the ranking, which shows the new name after its next fight.',
     args: { name: NAME, to: { type: 'string', description: 'The new name, up to 24 characters.' } }, run: async (lab, a) => lab.rename(a.name, a.to),
   },
-  { name: 'robots', about: 'Lists the robots in your garage, saved rivals, house robots, and your robots in the ranking. A garage robot has an "id" of its own and, once ranked, a "ranked_id", which is the "id" in the ranking list.', args: {}, run: lab => lab.robots() },
-  { name: 'robot', plain: ['name'], needs: ['name'], about: 'One robot: design, motors in brain order, network, and the file it is kept in.', args: { name: { ...NAME, description: 'Any robot: yours, a house robot or a saved rival.' } }, run: (lab, a) => lab.robot(a.name) },
+  { name: 'robots', about: 'Lists the robots in your garage, saved rivals, built-in robots, and your robots in the ranking. A garage robot has an "id" of its own and, once ranked, a "ranked_id", which is the "id" in the ranking list.', args: {}, run: lab => lab.robots() },
+  { name: 'robot', plain: ['name'], needs: ['name'], about: 'One robot: design, motors in brain order, network, and the file it is kept in.', args: { name: { ...NAME, description: 'Any robot: yours, a built-in robot or a saved rival.' } }, run: (lab, a) => lab.robot(a.name) },
   {
     name: 'train', plain: ['name'], needs: ['name'],
     about: 'Trains a robot on this computer with the game\'s own evolution strategy. Progress is saved as it goes.',
@@ -67,7 +67,11 @@ export const COMMANDS: Command[] = [
     run: (lab, a) => lab.online.register(a.name, a.key),
   },
   { name: 'fight', plain: ['name'], needs: ['name'], about: 'Ranked fights online. The robot goes along as it is in your garage: the first fight enters it in the ranking, later ones bring its entry up to date. Its design and brain become public. The server picks an opponent near its rating. Rivals are saved to your garage as "rival/name", so you can practise against them.', args: { name: NAME, times: count('How many, one after another. Default 1.', 1, 10) }, run: (lab, a) => lab.online.fight(a.name, a.times) },
-  { name: 'ranking', about: 'The online ranking. "margin" is the typical error of "elo". While "settled" is false the server runs more fights by itself, and "rank" is null. Robots too close to tell apart share a rank.', args: { top: count('How many robots. Default 25.', 1, 100) }, run: (lab, a) => lab.online.ranking(a.top) },
+  { name: 'ranking', about: 'The online ranking. "margin" is the typical error of "elo". While "settled" is false the server runs more fights by itself, and "rank" is null. Robots too close to tell apart share a rank. "toughest_rival" is the opponent that has taken the most points from the robot, with the robot\'s record against it. A loss counts as one point, a draw as half.', args: { top: count('How many robots. Default 25.', 1, 100) }, run: (lab, a) => lab.online.ranking(a.top) },
+  {
+    name: 'matchups', plain: ['name'], about: 'Who beats whom in the ranking, for the current versions. With a name: that robot against everyone it has met, toughest rivals first. Without: a grid of the top robots, where "results" are in the same order as "robots" and read wins-losses-draws of that robot against the other, null if they have not met.',
+    args: { name: { type: 'string', description: 'One of your ranked robots, a built-in robot, or the id of any robot in the ranking. Default: the whole grid.' }, top: count('How many robots the grid has. Default 25.', 2, 100) }, run: (lab, a) => lab.online.matchups(a.name, a.top),
+  },
   { name: 'fights', plain: ['name'], about: 'Recent ranked fights: everyone\'s, or all of one of your robots, with those the server ran by itself.', args: { name: { type: 'string', description: 'The id of one of your ranked robots, or its name if no other has it.' } }, run: (lab, a) => lab.online.fights(a.name) },
   { name: 'scout', plain: ['fight'], needs: ['fight'], about: 'Saves both robots of a ranked fight as rivals to practise against.', args: { fight: { type: 'string', description: 'The id of the fight.' } }, run: (lab, a) => lab.online.scout(a.fight) },
   {

@@ -2,9 +2,10 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { brainKind } from '../src/core/brains.ts';
 import { HOUSE } from '../src/core/house.ts';
+import { grid, headToHead, matchups, type Results } from '../src/core/matchups.ts';
 import { STANDARD_NET } from '../src/core/policy.ts';
 import { cleanName } from '../src/store/transfer.ts';
-import type { OnlineFight, OnlineRobot, RankedRobot } from '../src/ui/online.ts';
+import type { OnlineFight, OnlineRobot, Profile, RankedRobot } from '../src/ui/online.ts';
 import { Problem } from './commands.ts';
 import { type Lab, type Own, slug } from './lab.ts';
 import { type Login, login, openPage } from './login.ts';
@@ -107,7 +108,7 @@ export class Online {
       if ('known' in l) { over(); return { player: l.known, note: 'You were already registered.' }; }
       const wait = new Promise<null>(ok => { timer = setTimeout(ok, fresh && !l.opened ? 0 : this.patience, null); });
       const r = await Promise.race([l.login.done, wait]);
-      if (!r) return { state: 'waiting', open: l.login.url, note: `${l.opened ? 'Your user has to allow it in the browser page that opened.' : 'No browser could be opened.'} Give them this link, which works only on this computer, then call register again to go on waiting. If they are on another computer, they can make a key on the leaderboard page instead.` };
+      if (!r) return { state: 'waiting', open: l.login.url, note: `${l.opened ? 'Your user has to allow it in the browser page that opened.' : 'No browser could be opened.'} Give them this link, which works only on this computer, then call register again to go on waiting. If they are on another computer, they can make a key in the garage on the website instead, under Connect your agent.` };
       over();
       return { player: r.player.name, note: `The key is in ${this.file}.` };
     } catch (e) { over(); throw e; } finally { clearTimeout(timer); }
@@ -140,7 +141,15 @@ export class Online {
     const [entries, links] = await Promise.all([this.entries(key), this.linked(key)]);
     return { robots: entries.map(this.view), links };
   }
-  async ranking(top = 25) { return (await this.call<RankedRobot[]>('GET', 'board')).slice(0, top).map(r => ({ rank: r.rank, ...this.view(r) })); }
+  async ranking(top = 25) { return (await this.call<RankedRobot[]>('GET', 'board?toughest=1')).slice(0, top).map(r => ({ rank: r.rank, ...this.view(r), toughest_rival: r.toughest ?? null })); }
+  async matchups(name?: string, top = 25) {
+    if (!name) {
+      const [board, met] = await Promise.all([this.call<RankedRobot[]>('GET', 'board'), this.call<Results>('GET', 'matchups')]);
+      return grid(board.slice(0, top), matchups(met));
+    }
+    const id = UUID.test(name) ? name : HOUSE.find(h => h.id === slug(name))?.id ?? this.named(name, await this.entries()).id;
+    return headToHead(await this.call<Profile>('GET', `profile/${encodeURIComponent(id)}`));
+  }
 
   private links(): Links { return existsSync(this.linkFile) ? JSON.parse(readFileSync(this.linkFile, 'utf8')) : {}; }
   private async player(key: string) { return (await this.call<{ player: { id: string } }>('GET', 'me', undefined, key)).player.id; }

@@ -19,7 +19,7 @@ import { League } from '../../server/league.ts';
 import { LIMITS, RATING } from '../../server/limits.ts';
 import { Players } from '../../server/players.ts';
 import { TOOLS } from '../../server/agent.ts';
-import { Ranked } from '../../server/ranked.ts';
+import { meetings, Ranked } from '../../server/ranked.ts';
 
 const ORIGIN = 'https://sumo.test', house = JSON.parse(readFileSync('public/house-brains.json', 'utf8')).robots;
 const trained = HOUSE.filter(h => house[h.id]?.brain), [one] = trained;
@@ -413,7 +413,7 @@ describe('agents', () => {
     const sumo = async (...args: string[]) => {
       const p = Bun.spawn([process.execPath, `${dir}/package/sumo.mjs`, ...args], { env: { ...process.env, SERVO_SUMO_DIR: `${dir}/home`, SERVO_SUMO_URL: server.url.href, SERVO_SUMO_KEY: '' }, stdout: 'pipe', stderr: 'pipe', stdin: 'pipe' });
       p.stdin.end();
-      const [out, err] = await Promise.all([p.stdout.text(), p.stderr.text()]);
+      const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
       return { out: out.startsWith('{') || out.startsWith('[') ? JSON.parse(out) : out, err, code: await p.exited };
     };
     try {
@@ -496,7 +496,7 @@ describe('agents at /mcp', () => {
     const v = await guest(), { client_id } = (await register(['http://localhost/callback', BACK])).body;
     const ask = async (more: Record<string, string>) => (await v.json('GET', `/api/authorize?${query(client_id, more)}`)).status;
     expect(await ask({ redirect_uri: 'http://localhost:5123/callback' })).toBe(200);
-    for (const bad of [{ redirect_uri: 'https://evil.test/' }, { redirect_uri: 'http://localhost:5123/other' }, { redirect_uri: 'http://127.0.0.1:5/callback' }, { redirect_uri: `${BACK}/x` }, { code_challenge_method: 'plain' }, { resource: 'https://other.test/mcp' }, { client_id: 'x' }]) expect(await ask(bad)).toBe(400);
+    for (const bad of [{ redirect_uri: 'https://evil.test/' }, { redirect_uri: 'http://localhost:5123/other' }, { redirect_uri: 'http://127.0.0.1:5/callback' }, { redirect_uri: `${BACK}/x` }, { code_challenge_method: 'plain' }, { resource: 'https://other.test/mcp' }, { client_id: 'x' }] as Record<string, string>[]) expect(await ask(bad)).toBe(400);
     const q = query(client_id);
     expect((await v.send('POST', '/api/authorize', { query: q, allow: true }, { origin: 'https://evil.test' })).status).toBe(403);
     expect((await new Visitor().json('POST', '/api/authorize', { query: q, allow: true })).status).toBe(401);
@@ -541,7 +541,7 @@ describe('agents at /mcp', () => {
   test('an agent builds, trains on the player\'s computer, practises and fights', async () => {
     const v = await guest(), { access_token: key } = await connect(v);
     expect(await tool(key, 'build', { name: 'Iron Ann', like: one.id })).toMatchObject({ name: 'Iron Ann', problems: [] });
-    expect((await tool(key, 'build', { name: one.name, like: one.id })).error).toMatch(/house robot/);
+    expect((await tool(key, 'build', { name: one.name, like: one.id })).error).toMatch(/built-in robot/);
     expect((await tool(key, 'build', { name: 'Thinker', like: one.id, brain: 'big' })).error).toMatch(/fresh/);
     expect((await tool(key, 'build', { name: 'Thinker', like: one.id, fresh: true, brain: 'huge' })).error).toMatch(/one of: standard, big/);
     expect(await tool(key, 'build', { name: 'Thinker', like: one.id, fresh: true, brain: 'big' })).toMatchObject({ brain: 'big', net: { hidden: [32, 32] }, weights: expect.any(Number), rounds_trained: 0 });
@@ -590,7 +590,13 @@ describe('agents at /mcp', () => {
     expect(entry).toMatchObject({ id: own.ranked_id, name: 'Iron Ann', won: 1 });
     expect(await active(v)).toEqual(['Iron Ann']);
     // One fight is not enough for a rank, and the agent gets to know that.
-    expect((await tool(key, 'ranking')).find((r: any) => r.mine)).toMatchObject({ rank: null, settled: false, margin: expect.any(Number) });
+    expect((await tool(key, 'ranking')).find((r: any) => r.mine)).toMatchObject({ rank: null, settled: false, margin: expect.any(Number), toughest_rival: null });
+    expect((await tool(key, 'ranking')).find((r: any) => r.id === f.opponent_id).toughest_rival).toEqual({ id: own.ranked_id, name: 'Iron Ann', won: 0, drawn: 0, lost: 1 });
+    expect(await tool(key, 'matchups', { name: 'Iron Ann' })).toMatchObject({ id: own.ranked_id, rivals: [{ id: f.opponent_id, won: 1, lost: 0, drawn: 0 }] });
+    expect(await tool(key, 'matchups', { name: f.opponent_id })).toMatchObject({ rivals: [{ id: own.ranked_id, won: 0, lost: 1 }] });
+    const { robots: grid } = await tool(key, 'matchups', { top: 100 }), at = (id: string) => grid.findIndex((r: any) => r.id === id), [us, them] = [at(own.ranked_id), at(f.opponent_id)];
+    expect([grid[us].results[them], grid[them].results[us], grid[us].results[us]]).toEqual(['1-0-0', '0-1-0', null]);
+    expect((await tool(key, 'matchups', { top: 2 })).robots.map((r: any) => r.results.length)).toEqual([2, 2]);
     expect(await tool(key, 'fights', { name: 'Iron Ann' })).toHaveLength(1);
     expect(await tool(key, 'retire', { id: own.ranked_id })).toEqual({ retired: own.ranked_id });
   }, 20_000);
@@ -779,12 +785,17 @@ describe('agents at /mcp', () => {
     expect((await tool(keys.guest, 'robots')).garage).toMatchObject([{ id: 'web-1', rounds_trained: had }]);
   }, 20_000);
   test('fights can be looked up for every kind of robot', async () => {
-    const { access_token: key } = await connect(await guest());
+    const v = await guest(), { access_token: key } = await connect(v);
     await tool(key, 'build', { name: 'Bot', like: one.id });
     const [f] = await tool(key, 'fight', { name: 'Bot' }), { garage: [own] } = await tool(key, 'robots');
-    // The first opponent is always a house robot, whose id is a word.
+    // The first opponent is always a built-in robot, whose id is a word.
     for (const [name, result] of [[f.opponent_id, 'loss'], ['Bot', 'win'], [own.id, 'win'], [own.ranked_id, 'win']]) expect(await tool(key, 'fights', { name })).toMatchObject([{ fight: f.fight, result }]);
     expect((await tool(key, 'fights', { name: 'nobody' })).error).toMatch(/no "nobody"/);
+    // The website lets a garage robot be called like a built-in one, which keeps its id to itself.
+    expect((await v.json('PUT', '/api/garage/twin', { robot: file(one.name), base: null })).status).toBe(200);
+    expect((await tool(key, 'robots')).garage.map((r: any) => r.name)).toContain(one.name);
+    expect((await tool(key, 'matchups', { name: one.id })).id).toBe(one.id);
+    expect((await tool(key, 'fights', { name: one.id })).error).toBeUndefined();
   });
   test('garage and practice have limits', async () => {
     const { access_token: key } = await connect(await guest());
@@ -800,7 +811,7 @@ describe('agents at /mcp', () => {
 describe('background fights', () => {
   const retrained = (by: number) => ({ ...file(), brain: { ...file().brain, theta: file().brain.theta.map((x: number) => x + by) } });
   const row = (id: string) => db.query('SELECT * FROM robots WHERE id = ?').get(id) as any;
-  /** Robots as strong as their place among the house robots, with luck. */
+  /** Robots as strong as their place among the built-in robots, with luck. */
   function lifelike() {
     let s = 1; const random = () => (s = s * 48271 % 2147483647) / 2147483647, strength = new Map(HOUSE.map((h, i) => [JSON.stringify(h.design), 700 + i * 40]));
     ranked['physics'] = { weigh: async () => 3, fight: async ([a, b]) => ({ ...result, winner: random() < 1 / (1 + 10 ** ((strength.get(JSON.stringify(b.design))! - strength.get(JSON.stringify(a.design))!) / 400)) ? 0 : 1 }) };
@@ -814,6 +825,9 @@ describe('background fights', () => {
     expect(n).toBeGreaterThan(300);
     for (const r of board) { expect(r.settled).toBe(true); expect(r.margin <= RATING.margin || r.matches >= RATING.most).toBe(true); expect(r.rank).toBeGreaterThan(0); }
     expect(board[0].rank).toBe(1);
+    const { pairs } = (await v.json('GET', '/api/matchups')).body as { pairs: number[][] };
+    expect(pairs).toHaveLength(board.length * (board.length - 1) / 2);
+    for (const [, , ...n] of pairs) expect(n.reduce((a, b) => a + b)).toBeGreaterThanOrEqual(RATING.each);
     expect(await ranked.rate()).toBe(false);
     const [before] = await mine(v);
     await fight(v, 'r1', retrained(.01));
@@ -823,6 +837,105 @@ describe('background fights', () => {
     expect(Math.abs(after.elo - before.elo)).toBeLessThan(120);
     expect(await settle()).toBeGreaterThan(30);
   }, 30_000);
+  test('let a newcomer meet everyone without taking a rank from anybody', async () => {
+    lifelike();
+    db.run('UPDATE robots SET ready = 0 WHERE player_id IS NULL AND id NOT IN (?, ?, ?)', trained.slice(0, 3).map(h => h.id) as [string, string, string]);
+    await settle();
+    // Their ratings are sure enough to stay so whatever the newcomer does.
+    const old = trained.slice(0, 3).map(h => h.id), v = await guest(); await fight(v);
+    const [{ id }] = await mine(v);
+    while (await ranked.rate()) for (const o of old) expect(row(o).settled).toBe(1);
+    expect(row(id).settled).toBe(1);
+    const { ids, pairs } = (await v.json('GET', '/api/matchups')).body as { ids: string[]; pairs: number[][] };
+    for (const o of old) expect(pairs.filter(([a, b]) => [ids[a], ids[b]].includes(id) && [ids[a], ids[b]].includes(o)).flatMap(p => p.slice(2)).reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(RATING.each);
+  }, 60_000);
+  /** Only this many robots, all sure of their ratings from the start. */
+  function crowd(size: number) {
+    db.run('UPDATE robots SET ready = 0'); db.run("INSERT INTO players VALUES ('q', 'Q', 0)");
+    const ids = Array.from({ length: size }, (_, i) => `c${i}`);
+    for (const id of ids) ranked['store'](id, null, id, file(), 1000);
+    db.run('UPDATE robots SET spread = 20, margin = 20 WHERE ready = 1');
+    return ids;
+  }
+  function meet(a: string, b: string, n: number, reason = 'ring-out') {
+    const add = db.query(`INSERT INTO fights (id, at, game, seed, a_robot, a_version, a_name, a_before, a_after, b_robot, b_version, b_name, b_before, b_after, winner, reason, time, quiet)
+      VALUES (?, 1, 'game-1', 1, ?, ?, 'A', 0, 0, ?, ?, 'B', 0, 0, ?, ?, 5, 1)`);
+    for (let i = 0; i < n; i++) add.run(crypto.randomUUID(), a, row(a).version_id, b, row(b).version_id, reason === 'glitch' ? null : i % 2, reason);
+  }
+  const everyone = (ids: string[], n: number) => db.transaction(() => ids.forEach((a, i) => ids.slice(i + 1).forEach(b => meet(a, b, n))))();
+  const ranks = (ids: string[]) => ids.map(id => row(id).settled);
+  test('want the same number of fights from both robots of a pair, also if one player has several', () => {
+    const ids = crowd(42), old = ids.slice(0, 41), all = (n: number) => Array(n).fill(1);
+    db.run("UPDATE robots SET player_id = 'q' WHERE id IN ('c0', 'c1')");
+    db.run("UPDATE robots SET retired = 1 WHERE id = 'c41'");
+    everyone(old, 10); ranked['rerate'](); expect(ranks(old)).toEqual(all(41));
+    db.run("UPDATE robots SET retired = 0 WHERE id = 'c41'");
+    for (const o of old) meet('c41', o, 8);
+    ranked['rerate'](); expect(ranks(ids)).toEqual([...all(41), 0]);
+    for (const o of old) meet('c41', o, 1);
+    ranked['rerate'](); expect(ranks(ids)).toEqual(all(42));
+    // With one fewer, each pair should meet ten times. That is no reason to take ranks away.
+    db.run("UPDATE robots SET retired = 1 WHERE id = 'c40'");
+    ranked['rerate'](); expect(ranks(ids.filter(i => i !== 'c40'))).toEqual(all(41));
+  });
+  test('don\'t want fewer fights because of a robot that may not have any', () => {
+    const ids = crowd(42), [out, last] = ids.slice(40);
+    ranked['failed'].set(row(out).version_id, 3);
+    everyone(ids.slice(0, 40), 10);
+    for (const o of ids.slice(0, 40)) meet(last, o, o === 'c39' ? 9 : 10);
+    ranked['rerate'](); expect(row('c39').settled + row(last).settled).toBe(1);
+    meet(last, 'c39', 1);
+    ranked['rerate'](); expect(ranks(ids.filter(i => i !== out))).toEqual(Array(41).fill(1));
+  });
+  test('don\'t count glitches as having met, but give up on two that do nothing else', async () => {
+    const ids = crowd(3), [a, b, c] = ids;
+    meet(a, c, 10); meet(b, c, 10); meet(a, b, 10, 'glitch');
+    ranked['rerate'](); expect(ranks(ids).reduce((x, y) => x + y)).toBe(2);
+    await settle();
+    expect(ranks(ids)).toEqual([1, 1, 1]); expect(ranked.matchups().pairs).toHaveLength(3);
+    db.run('DELETE FROM fights'); db.run('UPDATE robots SET settled = 0');
+    meet(a, c, 10); meet(b, c, 10);
+    result = { winner: null, reason: 'glitch', time: 1 };
+    expect(await settle()).toBe(RATING.pairGlitches);
+    expect(ranks(ids)).toEqual([1, 1, 1]);
+    // Both can still fight others.
+    expect(ranked['eligible'](ids.map(id => ({ ...row(id), born: 0 })))).toHaveLength(3);
+  });
+  test('stop at the glitch limit of a pair also while the ratings are rough', async () => {
+    const ids = crowd(3), [a, b] = ids, both = [a, b].map(id => row(id).version_id);
+    db.run('UPDATE robots SET spread = 300, margin = 300 WHERE ready = 1');
+    // Only these two don't get on.
+    db.run("UPDATE versions SET design = json_set(design, '$.who', robot_id) WHERE robot_id IN ('c0', 'c1', 'c2')");
+    let i = 0;
+    ranked['physics'] = { weigh: async () => 3, fight: async f => (f.every(x => (x.design as any).who !== 'c2') ? { winner: null, reason: 'glitch', time: 1 } : { ...result, winner: (i++ % 2) as 0 | 1 }) };
+    await settle();
+    expect(db.query("SELECT count(*) AS n FROM fights WHERE reason = 'glitch'").get()).toEqual({ n: RATING.pairGlitches });
+    expect(ranked['eligible'](ids.map(id => ({ ...row(id), born: 0 }))).map(r => r.version_id)).toEqual(expect.arrayContaining(both));
+    expect(ranks(ids)).toEqual([1, 1, 1]);
+  });
+  test('make up for meetings that settled robots missed, without taking their ranks', async () => {
+    const ids = crowd(3), [a, b, c] = ids;
+    meet(a, c, 10); meet(b, c, 10);
+    ranked['failed'].set(row(a).version_id, 3);
+    expect(await settle()).toBe(0); expect(ranks(ids)).toEqual([1, 1, 1]);
+    // As after a restart of the server.
+    ranked = new Ranked(db, { weigh: async () => 3, fight: async () => result }, 'game-1');
+    let n = 0;
+    while (await ranked.rate()) { n++; expect(ranks(ids)).toEqual([1, 1, 1]); }
+    expect(n).toBe(RATING.each); expect(ranked.matchups().pairs).toHaveLength(3);
+  });
+  test('have a robot that comes back meet those who came meanwhile', async () => {
+    const v = await guest(); await fight(v);
+    const [{ id }] = await mine(v), [x, y] = crowd(2);
+    db.run('UPDATE robots SET ready = 1, spread = 20, margin = 20, settled = 1 WHERE id = ?', [id]);
+    await v.json('DELETE', `/api/robots/${id}`); await settle(); await fight(v);
+    expect(ranks([id, x, y])).toEqual([0, 1, 1]);
+    await settle(); expect(ranks([id, x, y])).toEqual([1, 1, 1]);
+    expect(ranked.matchups(id).pairs.map(([, , ...n]) => n.reduce((s, k) => s + k)).every(n => n >= RATING.each)).toBe(true);
+  });
+  test('ask for fewer meetings with each the more opponents there are', () => {
+    expect([1, 19, 40, 100, 400, 1000].map(meetings)).toEqual([10, 10, 10, 4, 1, 0]);
+  });
   test('help the newest first, never pit a player\'s robots against each other, and vary opponents', async () => {
     const v = await guest(); await fight(v); await fight(v, 'r2', file('Twin'));
     for (let i = 0; i < 20; i++) await ranked.rate();
@@ -830,6 +943,42 @@ describe('background fights', () => {
     expect(quiet).toHaveLength(20);
     expect(quiet.some(f => own.includes(f.a_robot) && own.includes(f.b_robot))).toBe(false);
     for (const h of trained) expect(row(h.id).matches).toBeGreaterThan(0);
+  });
+  test('add up to what every robot did against each other, also while a rating settles', async () => {
+    lifelike();
+    const v = await guest(); await fight(v);
+    for (let i = 0; i < 60; i++) await ranked.rate();
+    const { ids, pairs } = (await v.json('GET', '/api/matchups')).body as { ids: string[]; pairs: number[][] }, board = (await v.json('GET', '/api/board?toughest=1')).body as any[];
+    expect((await v.json('GET', '/api/board')).body[0]).not.toHaveProperty('toughest');
+    expect(new Set(pairs.map(([a, b]) => [a, b].sort().join())).size).toBe(pairs.length);
+    for (const r of board) {
+      const sum = [0, 0, 0];
+      for (const [a, b, won, drawn, lost] of pairs) { const own = ids[a] === r.id ? [won, drawn, lost] : ids[b] === r.id ? [lost, drawn, won] : [0, 0, 0]; own.forEach((n, i) => { sum[i] += n; }); }
+      expect(sum).toEqual([r.wins, r.draws, r.losses]);
+      expect(r.progress).toBeGreaterThan(0); expect(r.progress).toBeLessThan(1);
+      const taken = pairs.flatMap(([a, b, won, drawn, lost]) => (ids[a] === r.id ? [lost + drawn / 2] : ids[b] === r.id ? [won + drawn / 2] : [])), t = r.toughest;
+      expect(t ? t.lost + t.drawn / 2 : 0).toBe(Math.max(0, ...taken));
+    }
+    await v.json('DELETE', `/api/robots/${(await mine(v))[0].id}`);
+    expect((await v.json('GET', '/api/matchups')).body.ids).not.toContain((await mine(v))[0].id);
+    await settle();
+    for (const r of (await v.json('GET', '/api/board')).body) expect(r.progress).toBe(1);
+  }, 30_000);
+  test('show on a robot\'s own page, also far below the listed hundred', async () => {
+    const v = await guest(); await fight(v);
+    for (let i = 0; i < 20; i++) await ranked.rate();
+    const [me] = await mine(v);
+    for (let i = 0; i < 100; i++) db.query(`INSERT INTO robots SELECT 'x${i}' AS id, ${Object.keys(row(one.id)).filter(k => k !== 'id').map(k => (k === 'elo' ? '3000' : k)).join()} FROM robots WHERE id = ?`).run(one.id);
+    expect((await v.json('GET', '/api/board')).body.map((r: any) => r.id)).not.toContain(me.id);
+    const { status, body } = await v.json('GET', `/api/profile/${me.id}`), sum = (k: string) => body.rivals.reduce((n: number, r: any) => n + r[k], 0);
+    expect(status).toBe(200);
+    expect(body.robot).toMatchObject({ id: me.id, owner: 'me', source: 'r1', rank: null });
+    expect(body.of).toBe(HOUSE.filter(h => row(h.id)?.ready).length + 101); expect(body.place).toBeGreaterThan(100);
+    expect([sum('won'), sum('drawn'), sum('lost')]).toEqual([body.robot.wins, body.robot.draws, body.robot.losses]);
+    expect(body.rivals[0].name).toBeTruthy();
+    expect((await (await guest('Bo')).json('GET', `/api/profile/${me.id}`)).body.robot).toMatchObject({ owner: 'other', source: null });
+    await v.json('DELETE', `/api/robots/${me.id}`);
+    expect((await v.json('GET', `/api/profile/${me.id}`)).status).toBe(404);
   });
   test('stay out of everyone\'s recent fights and the player\'s daily limit, but show up for the robot', async () => {
     const v = await guest(), { id } = (await fight(v)).body.match, [me] = await mine(v);
@@ -879,8 +1028,12 @@ describe('background fights', () => {
     db.run('UPDATE robots SET ready = 0 WHERE player_id IS NULL AND id != ?', [foe.id]);
     result = { winner: null, reason: 'glitch', time: 1 };
     await settle();
-    expect(glitches()).toBe(RATING.glitches);
+    // Not all from one opponent, whose fault it may be.
+    expect(glitches()).toBe(RATING.pairGlitches);
     db.run('UPDATE robots SET ready = id = ? WHERE player_id IS NULL', [next.id]);
+    await settle();
+    expect(glitches()).toBe(RATING.glitches);
+    db.run('UPDATE robots SET ready = id = ? WHERE player_id IS NULL', [trained[2].id]);
     expect(await ranked.rate()).toBe(false);
     expect(glitches()).toBe(RATING.glitches);
     result = { winner: 0, reason: 'ring-out', time: 5 };
@@ -892,7 +1045,7 @@ describe('background fights', () => {
     const v = await guest(); await fight(v);
     const { id } = (await mine(v))[0], { version_id } = row(id);
     // One opponent, which needs nothing itself.
-    db.run('UPDATE robots SET ready = 0 WHERE player_id IS NULL AND id != ?', [one.id]); db.run('UPDATE robots SET spread = 30 WHERE id = ?', [one.id]);
+    db.run('UPDATE robots SET ready = 0 WHERE player_id IS NULL AND id != ?', [one.id]); db.run('UPDATE robots SET spread = 20 WHERE id = ?', [one.id]);
     for (let i = 0; i < RATING.versionsPerDay; i++) db.query("INSERT INTO versions SELECT ?, robot_id, design, brain, game, created_at - 1000 FROM versions WHERE id = ?").run(`old${i}`, version_id);
     expect(await ranked.rate()).toBe(false);
     // Nor does it get them as somebody's opponent.
@@ -948,7 +1101,7 @@ test('a database from before agents is brought up to date', () => {
     for (const i of ['fights_shown', 'fights_a_version', 'fights_b_version', 'versions_robot_at']) old.run(`DROP INDEX ${i}`);
     for (const c of ['margin', 'prior', 'spread', 'settled']) old.run(`ALTER TABLE robots DROP COLUMN ${c}`);
     old.run('CREATE INDEX versions_robot ON versions(robot_id)'); old.run('ALTER TABLE fights DROP COLUMN quiet');
-    old.run('ALTER TABLE sessions DROP COLUMN agent'); old.run('PRAGMA user_version = 3');
+    old.run('DROP INDEX fights_glitch'); old.run('ALTER TABLE sessions DROP COLUMN agent'); old.run('PRAGMA user_version = 3');
     // Won once with the version before and lost once with this one.
     for (const r of ['r', 'foe']) old.run('INSERT INTO robots (id, name, version_id, elo, wins, losses, matches, created_at, updated_at) VALUES (?1, ?1, ?1, 1000, 1, 1, 2, 0, 0)', [r]);
     for (const [id, version, winner] of [['f1', 'gone', 0], ['f2', 'r', 1]] as const) old.run("INSERT INTO fights VALUES (?, 0, 'g', 1, NULL, 'r', ?, 'R', 1, 1, 'foe', 'foe', 'F', 1, 1, ?, 'ring-out', 1)", [id, version, winner]);

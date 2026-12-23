@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HOUSE } from '../src/core/house.ts';
+import { lessonPlan, planLeft } from '../src/core/lessons.ts';
 import { type Motor, robotXml } from '../src/core/mjcf.ts';
 import { loadPhysics } from '../src/core/physics.ts';
 import { newBrain } from '../src/core/policy.ts';
@@ -97,6 +98,17 @@ describe('ties', () => {
   });
   it('still follows a candidate that does better', async () => {
     expect(Array.from((await run(n => Array.from({ length: n }, (_, i) => +(i === 0)))).theta)).not.toEqual(brain.theta);
+  });
+});
+
+describe('planLeft', () => {
+  const plan = lessonPlan('auto', Infinity);
+  it('goes on in the middle of a drill, and after the basics', () => {
+    expect(planLeft(plan, 0)).toEqual(plan);
+    expect(planLeft(plan, 15)).toEqual([['move', 25], ['push', 40], ['spar', Infinity]]);
+    expect(planLeft(plan, 40)).toEqual([['push', 40], ['spar', Infinity]]);
+    expect(planLeft(plan, 55)).toEqual([['push', 25], ['spar', Infinity]]);
+    expect(planLeft(plan, 500)).toEqual([['spar', Infinity]]);
   });
 });
 

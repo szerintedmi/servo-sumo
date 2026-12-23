@@ -4,7 +4,7 @@ The aim: simple rules, many kinds of robots, and no part that everyone must have
 
 ## The idea
 
-| Plan | Wins by | House robots |
+| Plan | Wins by | Built-in robots |
 |---|---|---|
 | Push | Grip and weight | Dozer, Brick, Crab, Spider, Bully, Tank |
 | Lift | Getting underneath | Shovel, Tosser, Centaur, Beetle |
@@ -75,7 +75,7 @@ strong builds to the league: Mantis, Twister and Tank now beat it.
 
 ## Where it stands
 
-House robots, trained from nothing under these rules, 5,440 fights. The original twelve cost 81 to 104 points and are the
+Built-in robots, trained from nothing under these rules, 5,440 fights. The original twelve cost 81 to 104 points and are the
 easier rivals. "Wrecks" is the share of all its fights that a robot wins by destroying the rival's body, "crippled" the share
 in which it loses a part it moves with.
 
@@ -102,7 +102,7 @@ Among the leaders (row beats column):
 
 These matchups are 40 fights each and shift from one training round to the next.
 
-Random builds, 176 with equal training, against the house robots. They average 25%, and the best won 76%.
+Random builds, 176 with equal training, against the built-in robots. They average 25%, and the best won 76%.
 This was measured before the spinner's bonus went from 12 to 9, and not again since:
 
 | Part | Win rate with it | In the best quarter |
@@ -128,8 +128,8 @@ This was measured before the spinner's bonus went from 12 to 9, and not again si
 | Under 3% draws, under 5% decided by time | 0.3% and 1% | met |
 | Few fights under 2 seconds | 8% | met |
 | Break robots win 35 to 65% as a group | 60% | met |
-| Every house robot wins 15 to 85% | Mantis 91%, Noodle 12% | missed |
-| Best house robot loses to at least two others | none | missed |
+| Every built-in robot wins 15 to 85% | Mantis 91%, Noodle 12% | missed |
+| Best built-in robot loses to at least two others | none | missed |
 | Any one tool in at most 50% of the best quarter | 50% (spinner, before the change) | met, at the limit |
 | Every part wins 40 to 60% on average | none | missed: the field is stronger than random builds; parts are within 11 points of each other |
 | Three ways of moving in the ten best builds | three | met |
@@ -170,7 +170,7 @@ best brain, averaged over two seeds. In mixed training they met 12 house robots,
 
 - **Wrecking can grow with training.** With the stronger spinner, five more league rounds took Twister from wrecking its rival
   in 41% of its fights to 53%. With the weaker one, six more rounds left it at 41%.
-- Mantis beats every other house robot. It carries two spinners and a fist.
+- Mantis beats every other built-in robot. It carries two spinners and a fist.
 - Spinners: 52%, 48% and 50% of the best quarter in the last three sets, all with the stronger bonus. Raise their price first
   if they pass 50% again.
 - Spider and Crab still lose legs in 43% and 36% of their fights.

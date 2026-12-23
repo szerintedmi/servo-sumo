@@ -7,6 +7,7 @@ import { robotXml } from '../core/mjcf.ts';
 import type { Mujoco } from '../core/physics.ts';
 import { adaptBrain, type Brain, newBrain } from '../core/policy.ts';
 import { RULES } from '../core/rules.ts';
+import type { IconName } from './icons.ts';
 import type { MatchRecord, MatchSide, RobotRecord } from '../store/index.ts';
 
 export const SIZE_NAME: Record<Size, string> = { s: 'Small', m: 'Medium', l: 'Large' };
@@ -21,6 +22,8 @@ export function toughness(type: PartType, size: Size): string {
 
 /** Nobori banner colours. A robot keeps the same one everywhere. */
 export const PAINT = ['#cf3a29', '#2f5fb3', '#247a56', '#7d479b', '#b4600c', '#bb3a74'];
+/** What decides the colour of a leaderboard entry: the player's own keep the one they have in the garage. */
+export const paintKey = (r: { id: string; source?: string | null }) => r.source ?? r.id;
 export function paintOf(id: string): number {
   const h = HOUSE.findIndex(x => x.id === id);
   if (h >= 0) return (h * 5 + 1) % PAINT.length;
@@ -79,10 +82,10 @@ export function untrainedNote(r: Pick<RobotRecord, 'brain' | 'outdated'>): strin
 }
 
 /** The rules as the player should know them, always in step with RULES. */
-export function rulesText(): string {
-  const r = RULES, s = [`The first robot to leave the ring loses.`];
-  if (r.shrinkStart !== null) s.push(`After ${r.shrinkStart} seconds the ring starts to shrink.`);
-  s.push(r.onTimeout === 'centre' ? `After ${r.timeLimit} seconds, the robot nearer the centre wins.` : `After ${r.timeLimit} seconds it is a draw.`);
-  if (r.breakForce !== null) s.push(r.bodyTough === null ? 'Hard hits break parts off.' : 'Hard hits break parts off, and a robot whose body is wrecked loses.');
-  return s.join(' ');
+export function rules(): [IconName, string][] {
+  const r = RULES, s: [IconName, string][] = [['out', 'First out of the ring loses']];
+  if (r.breakForce !== null) s.push(['crack', r.bodyTough === null ? 'Hard hits break parts off' : 'Hard hits break parts. A wrecked body loses']);
+  if (r.shrinkStart !== null) s.push(['shrink', `The ring shrinks after ${r.shrinkStart} seconds`]);
+  s.push(['clock', r.onTimeout === 'centre' ? `At ${r.timeLimit} seconds, nearest the centre wins` : `At ${r.timeLimit} seconds it is a draw`]);
+  return s;
 }

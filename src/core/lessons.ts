@@ -6,6 +6,10 @@ import { AUTO_BASICS, type Drill, DRILL_ES, type EsOptions, type ScorePool, Trai
 export type Lesson = 'auto' | Drill;
 export type Plan = [Drill, number][];
 export const lessonPlan = (lesson: Lesson, rounds: number): Plan => (lesson === 'auto' ? [['move', AUTO_BASICS], ['push', AUTO_BASICS], ['spar', rounds]] : [[lesson, rounds]]);
+/** What is left of a plan after its first `done` rounds. */
+export function planLeft(plan: Plan, done: number): Plan {
+  return plan.flatMap(([drill, n]): Plan => { const skip = Math.min(n, done); done -= skip; return n > skip ? [[drill, n - skip]] : []; });
+}
 
 export interface Course { design: Design; brain: Brain; plan: Plan; sparring: Fighter[]; options?: Partial<EsOptions>; /** Rounds of the plan that an earlier run already did. */ done?: number }
 /** `round` counts through the whole plan. `average` starts over with each drill. */

@@ -11,7 +11,7 @@ export async function loadHouse(): Promise<RobotRecord[]> {
     const r = await fetch(`${import.meta.env.BASE_URL}house-brains.json`, { cache: 'no-cache' });
     // The dev server answers missing files with the page itself, so check what came back.
     if (r.ok && r.headers.get('content-type')?.includes('json')) file = (await r.json())?.robots ?? {};
-  } catch (e) { console.warn('House robots have no training data.', e); }
+  } catch (e) { console.warn('Built-in robots have no training data.', e); }
   return HOUSE.map(h => {
     const b = file[h.id]?.brain;
     return {

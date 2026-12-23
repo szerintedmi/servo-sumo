@@ -3,21 +3,33 @@ import type { Design } from '../../core/design.ts';
 import { loadPhysics } from '../../core/physics.ts';
 import { type RobotRecord, store } from '../../store/index.ts';
 import { cleanName, copyName, exportRobot, importRobot, NAME_MAX } from '../../store/transfer.ts';
+import { connectAgent } from '../agent.ts';
+import { demoBout } from '../demo.ts';
 import { ask, fill, h, message, toast } from '../dom.ts';
+import { icon, type IconName } from '../icons.ts';
 import { online, type Standings, standings } from '../online.ts';
 import { problems, untrainedNote } from '../robot-info.ts';
 import { go, type Screen } from '../screen.ts';
-import { banner, popMenu } from '../widgets.ts';
+import { tip } from '../tip.ts';
+import { banner, picture, popMenu, robotTiles, steps } from '../widgets.ts';
 
 const CORE_ONLY: Design = { root: { type: 'core', size: 'm' } };
+/** Asks for a bare core rather than a built-in robot. */
+const CORE = 'core';
+const results = (id: string) => `#/robot/${encodeURIComponent(id)}`;
 const nameField = (value: string) => h('label', { class: 'field' }, 'Name', h('input', { name: 'name', value, maxlength: NAME_MAX, required: true, autocomplete: 'off', autofocus: true }));
 const readName = (f: HTMLFormElement) => cleanName(String(new FormData(f).get('name') ?? ''));
 const needName = (f: HTMLFormElement) => (readName(f) ? null : 'Give the robot a name.');
 
-export async function garageScreen(): Promise<Screen> {
+/** Bodies that differ most in how they fight, for a first choice. */
+const STARTERS = ['dozer', 'crab', 'tosser', 'knocker', 'zippy', 'noodle'];
+
+/** `#/garage/new/<id>` opens the dialog for a copy of that built-in robot. */
+export async function garageScreen([task, from]: string[] = []): Promise<Screen> {
   const mj = await loadPhysics();
   let all: RobotRecord[] = [], ranks: Standings | null = null, closed = false;
-  const mine = h('div', { class: 'banners' }), house = h('div', { class: 'banners' });
+  let demo: Awaited<ReturnType<typeof demoBout>> | null = null, welcomed = false;
+  const root = h('div', { class: 'page garage' });
   const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, 'aria-label': 'Robot file', onchange: () => void load() });
 
   async function refresh() {
@@ -33,14 +45,30 @@ export async function garageScreen(): Promise<Screen> {
   const back = () => void look().catch(e => console.warn(e));
   function draw() {
     const own = all.filter(r => r.owner === 'me');
-    fill(mine, own.length ? own.map(ownCard) : h('div', { class: 'empty' },
-      h('h3', {}, 'No robots yet'), h('p', {}, 'Copy a house robot to start fighting right away, or build your own from a bare core.'),
-      h('button', { type: 'button', class: 'btn main', onclick: () => void create() }, 'Build your first robot')));
-    fill(house, all.filter(r => r.owner === 'house').map(r => banner(r, {
-      rated: ranks?.of(r), body: [h('p', { class: 'blurb' }, r.blurb), h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'btn', onclick: () => void create(r.id), 'aria-label': `Copy ${r.name}` }, 'Copy'),
-        h('a', { class: 'btn', href: `#/arena//${r.id}`, 'aria-label': `Challenge ${r.name}` }, 'Challenge'))],
-    })));
+    if (!own.length) { welcome(); return; }
+    demo?.dispose(); demo = null; welcomed = false;
+    const more = h('button', { type: 'button', class: 'btn dots', 'aria-label': 'More for the garage' }, icon('dots'));
+    fill(root, h('div', { class: 'page-head' }, h('h1', {}, 'Your garage'), h('div', { class: 'row' }, more,
+      popMenu('garage-more', more, h('button', { type: 'button', onclick: () => file.click() }, 'Import a robot')), file,
+      h('button', { type: 'button', class: 'btn', onclick: () => void connectAgent() }, 'Connect your agent'),
+      h('button', { type: 'button', class: 'btn main', onclick: () => void create() }, icon('plus'), 'New robot'))),
+      h('div', { class: 'banners' }, own.map(ownCard)));
+  }
+  /** What a newcomer sees: the game itself, the way of a robot, and bodies to start from. */
+  function welcome() {
+    if (welcomed) return;
+    welcomed = true;
+    const houses = all.filter(r => r.owner === 'house'), show = h('div', { class: 'show' });
+    const act = (sign: IconName, name: string, text: string) => h('li', {}, icon(sign), h('b', {}, name), h('span', {}, text));
+    const start = (r: RobotRecord) => h('button', { type: 'button', class: 'tile', 'aria-label': `Start with ${r.name}`, onclick: () => void create(r.id), ...tip(r.blurb ?? '') }, h('span', {}, picture(r), h('b', {}, r.name)));
+    fill(root, h('section', { class: 'hero' },
+      h('div', {}, h('h1', {}, 'Build a robot. Teach it sumo.'), h('ol', { class: 'acts' }, act('build', 'Build', 'From scratch, or from a starter design'), act('train', 'Train', 'It learns to move, then spars with other robots'), act('fight', 'Fight', 'Start one ranked fight, the rest run by themselves'))), show),
+      h('div', { class: 'page-head' }, h('h2', {}, 'Choose a starting design'), h('button', { type: 'button', class: 'btn', onclick: () => void connectAgent() }, 'Connect your agent')),
+      h('div', { class: 'tiles starters' }, h('button', { type: 'button', class: 'tile', onclick: () => void create(CORE), ...tip('Just the body. You add every part.') }, h('span', {}, picture({ id: '', design: CORE_ONLY }), h('b', {}, 'Build from scratch'))),
+        STARTERS.map(id => houses.find(r => r.id === id)).filter(r => r !== undefined).map(start),
+        h('button', { type: 'button', class: 'tile', onclick: () => void create() }, h('span', {}, icon('grid'), h('b', {}, 'All designs')))));
+    const fighters = houses.filter(r => r.brain).sort(() => Math.random() - .5);
+    if (fighters.length > 1) demoBout(fighters).then(d => { if (closed || !welcomed || demo) d.dispose(); else { demo = d; show.append(d.el); } }, e => console.warn('No demo.', e));
   }
 
   function ownCard(r: RobotRecord): HTMLElement {
@@ -49,27 +77,28 @@ export async function garageScreen(): Promise<Screen> {
       note: 'Its parts are from an older version of the game, so it can no longer be used.',
       body: [h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', 'aria-label': `Export ${r.name}`, onclick: () => save(r) }, 'Export'), h('button', { type: 'button', class: 'btn', 'aria-label': `Delete ${r.name}`, onclick: () => void remove(r) }, 'Delete'))],
     });
-    const bad = problems(mj, r.design), more = h('button', { type: 'button', class: 'btn', 'aria-label': `More for ${r.name}` }, 'More');
-    const menu = popMenu(`more-${r.id}`, more, item('Rename', () => rename(r)), item('Duplicate', () => duplicate(r)), item('Export', () => save(r)), r.training ? null : item('Delete', () => remove(r), 'danger'));
-    const link = (page: string, label: string, cls = '') => h('a', { class: `btn ${cls}`, href: `#/${page}/${r.id}`, 'aria-label': `${label} ${r.name}` }, label);
+    const bad = problems(mj, r.design), rated = ranks?.of(r), more = h('button', { type: 'button', class: 'btn dots', 'aria-label': `More for ${r.name}` }, icon('dots'));
+    const menu = popMenu(`more-${r.id}`, more, rated?.active ? h('a', { href: results(rated.id) }, 'Results') : null, item('Rename', () => rename(r)), item('Duplicate', () => duplicate(r)), item('Export', () => save(r)), r.training ? null : item('Delete', () => remove(r), 'danger'));
     return banner(r, {
-      rated: ranks?.of(r), note: r.training ? `Your agent is training it: round ${r.training.round} of ${r.training.of}. Until that ends it can't be changed here.` : r.held ? `Its latest state is only in this browser. ${r.held}` : bad.length ? `Can't fight yet: ${bad[0]}` : untrainedNote(r),
-      body: [h('div', { class: 'row' }, r.training ? h('button', { type: 'button', class: 'btn', 'aria-label': `Stop training ${r.name}`, onclick: () => void stop(r) }, 'Stop training') : [link('build', 'Build', bad.length ? 'main' : ''), link('train', 'Train', !bad.length && !trained(r.brain) ? 'main' : '')], link('arena', 'Fight', !bad.length && trained(r.brain) ? 'main' : ''), more), menu],
+      rated, results: rated?.active ? results(rated.id) : undefined, note: r.training ? `Your agent is training it: round ${r.training.round} of ${r.training.of}. Until that ends it can't be changed here.` : r.held ? `Its latest state is only in this browser. ${r.held}` : bad.length ? `Can't fight yet: ${bad[0]}` : r.outdated ? untrainedNote(r) : null,
+      body: [h('div', { class: 'row way' }, r.training ? [h('button', { type: 'button', class: 'btn', 'aria-label': `Stop training ${r.name}`, onclick: () => void stop(r) }, 'Stop training'), h('a', { class: 'btn', href: `#/arena/${r.id}`, 'aria-label': `Fight ${r.name}` }, 'Fight')] : steps(r, { built: !bad.length, trained: trained(r.brain), ranked: !!rated?.active }), more), menu],
     });
   }
 
+  /** `from`: a built-in robot to copy, or CORE. Without one the player chooses. */
   async function create(from = '') {
-    const houses = all.filter(r => r.owner === 'house');
-    const pick = h('select', { name: 'from' }, h('option', { value: '' }, 'A bare core'), houses.map(r => h('option', { value: r.id, selected: r.id === from }, `A copy of ${r.name}`)));
-    const keep = h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'keep', checked: true }), 'Keep its training');
-    const name = nameField('');
-    const sync = () => { keep.hidden = !houses.find(r => r.id === pick.value)?.brain; };
-    pick.addEventListener('change', sync); sync();
+    const houses = all.filter(r => r.owner === 'house'), copied = houses.find(r => r.id === from);
+    const bodies = from === CORE ? h('div', { class: 'chosen' }, picture({ id: '', design: CORE_ONLY }), h('p', {}, 'Just the body. You add every part.')) : copied ? h('div', { class: 'chosen' }, picture(copied), h('p', {}, copied.blurb))
+      : robotTiles('from', [{ label: 'Starting design', robots: [{ id: '', name: 'Build from scratch', design: CORE_ONLY }, ...houses] }], '');
+    const keepText = h('span', {}), keep = h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'keep' }), keepText);
+    const chosen = (f: FormData) => copied ?? houses.find(r => r.id === f.get('from'));
+    const sync = () => { const f = keep.closest('form'); const b = (f ? chosen(new FormData(f)) : copied)?.brain; keep.hidden = !b; keepText.textContent = `Copy training too (${b?.generations} rounds)`; };
+    bodies.addEventListener('change', sync); sync();
     let form!: FormData;
-    const v = await ask('New robot', [name, h('label', { class: 'field' }, 'Start from', pick), keep],
-      [{ value: '', label: 'Cancel' }, { value: 'ok', label: 'Create robot', kind: 'main' }], f => { form = new FormData(f); return needName(f); });
+    const v = await ask(copied ? `Start from ${copied.name}` : 'New robot', [nameField(''), bodies, keep],
+      [{ value: '', label: 'Cancel' }, { value: 'ok', label: 'Create robot', kind: 'main' }], f => { form = new FormData(f); return needName(f); }, copied || from === CORE ? '' : 'wide');
     if (v !== 'ok') return;
-    const src = houses.find(r => r.id === form.get('from'));
+    const src = chosen(form);
     const r = await store.create({ name: cleanName(String(form.get('name'))), design: src?.design ?? CORE_ONLY, brain: src && form.has('keep') ? src.brain : null });
     go(`#/build/${r.id}`);
   }
@@ -116,12 +145,7 @@ export async function garageScreen(): Promise<Screen> {
 
   await refresh();
   addEventListener('focus', back);
-  return {
-    title: 'Garage', nav: 'garage', dispose() { closed = true; removeEventListener('focus', back); },
-    el: h('div', { class: 'page garage' },
-      h('div', { class: 'page-head' }, h('h1', {}, 'Your stable'), h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'btn', onclick: () => file.click() }, 'Import'), file,
-        h('button', { type: 'button', class: 'btn main', onclick: () => void create() }, 'New robot'))),
-      mine, h('div', { class: 'page-head second' }, h('h2', {}, 'House robots'), h('p', {}, 'Copy one as a starting point, or challenge it.')), house),
-  };
+  if (task === 'new') setTimeout(() => { if (!closed) void create(from); });
+  // Once only: coming back to this page should not ask again.
+  return { title: 'Garage', nav: 'garage', el: root, address: task === 'new' ? '#/garage' : undefined, dispose() { closed = true; demo?.dispose(); removeEventListener('focus', back); } };
 }

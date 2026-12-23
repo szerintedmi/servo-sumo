@@ -118,7 +118,8 @@ export function createApp({ db, ranked, physics, origin, keys, dist = 'dist', fe
       }
       case 'GET apps': return json(agent ? [] : apps.list(need()));
       case 'POST logout': if (sid) players.signOut(sid); return json({}, 200, { 'set-cookie': cookie(SID, '', 0) });
-      case 'GET board': return json(ranked.board(me?.id ?? null));
+      case 'GET board': return json(new URL(req.url).searchParams.get('toughest') === '1' ? ranked.ranking(me?.id ?? null) : ranked.board(me?.id ?? null));
+      case 'GET matchups': return json(ranked.matchups());
       case 'GET robots': return json(me ? ranked.mine(me.id) : []);
       // The page takes this as the truth about who is playing, too: its copy of the garage belongs to that player.
       // `left`: players whose deletion it asked for, without getting an answer. Only their own browser knows the ids.
@@ -130,6 +131,7 @@ export function createApp({ db, ranked, physics, origin, keys, dist = 'dist', fe
     }
     if (path.length === 2) switch (route) {
       case 'GET robots': { const f = ranked.fighter(id); if (!f) throw new Refused(404, 'This robot is no longer on the leaderboard.'); return json(f); }
+      case 'GET profile': { const r = ranked.profile(id, me?.id ?? null); if (!r) throw new Refused(404, 'This robot is not on the leaderboard. It may have been taken off.'); return json(r); }
       case 'GET garage': return json(garage.copy(need(), id));
       case 'PUT garage': {
         const { robot, base } = await body(req), p = same();

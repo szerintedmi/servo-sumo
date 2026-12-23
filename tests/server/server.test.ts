@@ -838,6 +838,67 @@ describe('background fights', () => {
     const { ids, pairs } = (await v.json('GET', '/api/matchups')).body as { ids: string[]; pairs: number[][] };
     for (const o of old) expect(pairs.filter(([a, b]) => [ids[a], ids[b]].includes(id) && [ids[a], ids[b]].includes(o)).flatMap(p => p.slice(2)).reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(RATING.each);
   }, 60_000);
+  /** Only this many robots, all sure of their ratings from the start. */
+  function crowd(size: number) {
+    db.run('UPDATE robots SET ready = 0'); db.run("INSERT INTO players VALUES ('q', 'Q', 0)");
+    const ids = Array.from({ length: size }, (_, i) => `c${i}`);
+    for (const id of ids) ranked['store'](id, null, id, file(), 1000);
+    db.run('UPDATE robots SET spread = 20, margin = 20 WHERE ready = 1');
+    return ids;
+  }
+  function meet(a: string, b: string, n: number, reason = 'ring-out') {
+    const add = db.query(`INSERT INTO fights (id, at, game, seed, a_robot, a_version, a_name, a_before, a_after, b_robot, b_version, b_name, b_before, b_after, winner, reason, time, quiet)
+      VALUES (?, 1, 'game-1', 1, ?, ?, 'A', 0, 0, ?, ?, 'B', 0, 0, ?, ?, 5, 1)`);
+    for (let i = 0; i < n; i++) add.run(crypto.randomUUID(), a, row(a).version_id, b, row(b).version_id, reason === 'glitch' ? null : i % 2, reason);
+  }
+  const everyone = (ids: string[], n: number) => db.transaction(() => ids.forEach((a, i) => ids.slice(i + 1).forEach(b => meet(a, b, n))))();
+  const ranks = (ids: string[]) => ids.map(id => row(id).settled);
+  test('want the same number of fights from both robots of a pair, also if one player has several', () => {
+    const ids = crowd(42), old = ids.slice(0, 41), all = (n: number) => Array(n).fill(1);
+    db.run("UPDATE robots SET player_id = 'q' WHERE id IN ('c0', 'c1')");
+    db.run("UPDATE robots SET retired = 1 WHERE id = 'c41'");
+    everyone(old, 10); ranked['rerate'](); expect(ranks(old)).toEqual(all(41));
+    db.run("UPDATE robots SET retired = 0 WHERE id = 'c41'");
+    for (const o of old) meet('c41', o, 8);
+    ranked['rerate'](); expect(ranks(ids)).toEqual([...all(41), 0]);
+    for (const o of old) meet('c41', o, 1);
+    ranked['rerate'](); expect(ranks(ids)).toEqual(all(42));
+    // With one fewer, each pair should meet ten times. That is no reason to take ranks away.
+    db.run("UPDATE robots SET retired = 1 WHERE id = 'c40'");
+    ranked['rerate'](); expect(ranks(ids.filter(i => i !== 'c40'))).toEqual(all(41));
+  });
+  test('don\'t want fewer fights because of a robot that may not have any', () => {
+    const ids = crowd(42), [out, last] = ids.slice(40);
+    ranked['failed'].set(row(out).version_id, 3);
+    everyone(ids.slice(0, 40), 10);
+    for (const o of ids.slice(0, 40)) meet(last, o, o === 'c39' ? 9 : 10);
+    ranked['rerate'](); expect(row('c39').settled + row(last).settled).toBe(1);
+    meet(last, 'c39', 1);
+    ranked['rerate'](); expect(ranks(ids.filter(i => i !== out))).toEqual(Array(41).fill(1));
+  });
+  test('don\'t count glitches as having met, but give up on two that do nothing else', async () => {
+    const ids = crowd(3), [a, b, c] = ids;
+    meet(a, c, 10); meet(b, c, 10); meet(a, b, 10, 'glitch');
+    ranked['rerate'](); expect(ranks(ids).reduce((x, y) => x + y)).toBe(2);
+    await settle();
+    expect(ranks(ids)).toEqual([1, 1, 1]); expect(ranked.matchups().pairs).toHaveLength(3);
+    db.run('DELETE FROM fights'); db.run('UPDATE robots SET settled = 0');
+    meet(a, c, 10); meet(b, c, 10);
+    result = { winner: null, reason: 'glitch', time: 1 };
+    expect(await settle()).toBe(RATING.pairGlitches);
+    expect(ranks(ids)).toEqual([1, 1, 1]);
+    // Both can still fight others.
+    expect(ranked['eligible'](ids.map(id => ({ ...row(id), born: 0 })))).toHaveLength(3);
+  });
+  test('have a robot that comes back meet those who came meanwhile', async () => {
+    const v = await guest(); await fight(v);
+    const [{ id }] = await mine(v), [x, y] = crowd(2);
+    db.run('UPDATE robots SET ready = 1, spread = 20, margin = 20, settled = 1 WHERE id = ?', [id]);
+    await v.json('DELETE', `/api/robots/${id}`); await settle(); await fight(v);
+    expect(ranks([id, x, y])).toEqual([0, 1, 1]);
+    await settle(); expect(ranks([id, x, y])).toEqual([1, 1, 1]);
+    expect(ranked.matchups(id).pairs.map(([, , ...n]) => n.reduce((s, k) => s + k)).every(n => n >= RATING.each)).toBe(true);
+  });
   test('ask for fewer meetings with each the more opponents there are', () => {
     expect([1, 19, 40, 100, 400, 1000].map(meetings)).toEqual([10, 10, 10, 4, 1, 0]);
   });
@@ -1002,7 +1063,7 @@ test('a database from before agents is brought up to date', () => {
     for (const i of ['fights_shown', 'fights_a_version', 'fights_b_version', 'versions_robot_at']) old.run(`DROP INDEX ${i}`);
     for (const c of ['margin', 'prior', 'spread', 'settled']) old.run(`ALTER TABLE robots DROP COLUMN ${c}`);
     old.run('CREATE INDEX versions_robot ON versions(robot_id)'); old.run('ALTER TABLE fights DROP COLUMN quiet');
-    old.run('ALTER TABLE sessions DROP COLUMN agent'); old.run('PRAGMA user_version = 3');
+    old.run('DROP INDEX fights_glitch'); old.run('ALTER TABLE sessions DROP COLUMN agent'); old.run('PRAGMA user_version = 3');
     // Won once with the version before and lost once with this one.
     for (const r of ['r', 'foe']) old.run('INSERT INTO robots (id, name, version_id, elo, wins, losses, matches, created_at, updated_at) VALUES (?1, ?1, ?1, 1000, 1, 1, 2, 0, 0)', [r]);
     for (const [id, version, winner] of [['f1', 'gone', 0], ['f2', 'r', 1]] as const) old.run("INSERT INTO fights VALUES (?, 0, 'g', 1, NULL, 'r', ?, 'R', 1, 1, 'foe', 'foe', 'F', 1, 1, ?, 'ring-out', 1)", [id, version, winner]);

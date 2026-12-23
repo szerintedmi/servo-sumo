@@ -1,7 +1,8 @@
 import { Evaluator, type EvalJob, perturb, type Candidate, type ScorePool } from '../core/training.ts';
 import { loadPhysics } from '../core/physics.ts';
 
-export type Request = { id: number } & ({ type: 'job'; job: EvalJob } | { type: 'score'; theta: Float32Array; sigma: number; candidates: Candidate[]; seeds: number[] });
+type Work = { type: 'job'; job: EvalJob } | { type: 'score'; theta: Float32Array; sigma: number; candidates: Candidate[]; seeds: number[] } | { type: 'each'; theta: Float32Array; seeds: number[] };
+export type Request = { id: number } & Work;
 export type Reply = { id: number; scores?: number[]; error?: string };
 
 /** The worker's side, shared by browser workers and Node worker threads. */
@@ -17,7 +18,7 @@ export function serve(reply: (r: Reply) => void): (r: Request) => Promise<void> 
       } else {
         if (!ev) throw new Error('no training job set');
         const e = ev;
-        reply({ id: r.id, scores: r.candidates.map(c => e.score(perturb(r.theta, r.sigma, c), r.seeds)) });
+        reply({ id: r.id, scores: r.type === 'each' ? e.each(r.theta, r.seeds) : r.candidates.map(c => e.score(perturb(r.theta, r.sigma, c), r.seeds)) });
       }
     } catch (e) { reply({ id: r.id, error: e instanceof Error ? e.message : String(e) }); }
   };
@@ -43,13 +44,17 @@ export class WorkerPool implements ScorePool {
     return new Promise((ok, fail) => { this.waiting.set(r.id, { ok, fail }); w.post(r); });
   }
   async setJob(job: EvalJob) { await Promise.all(this.workers.map(w => this.ask(w, { id: this.nextId++, type: 'job', job }))); }
-  async score(theta: Float32Array, sigma: number, candidates: Candidate[], seeds: number[]): Promise<number[]> {
-    const out = new Array<number>(candidates.length), chunk = Math.max(1, Math.ceil(candidates.length / this.workers.length / 3));
+  score(theta: Float32Array, sigma: number, candidates: Candidate[], seeds: number[]) {
+    return this.share(candidates, some => ({ type: 'score', theta, sigma, candidates: some, seeds }));
+  }
+  each(theta: Float32Array, seeds: number[]) { return this.share(seeds, some => ({ type: 'each', theta, seeds: some })); }
+  private async share<T>(all: T[], request: (some: T[]) => Work): Promise<number[]> {
+    const out = new Array<number>(all.length), chunk = Math.max(1, Math.ceil(all.length / this.workers.length / 3));
     let next = 0;
     await Promise.all(this.workers.map(async w => {
-      while (next < candidates.length) {
+      while (next < all.length) {
         const at = next; next += chunk;
-        const r = await this.ask(w, { id: this.nextId++, type: 'score', theta, sigma, candidates: candidates.slice(at, at + chunk), seeds });
+        const r = await this.ask(w, { id: this.nextId++, ...request(all.slice(at, at + chunk)) });
         r.scores!.forEach((s, i) => { out[at + i] = s; });
       }
     }));

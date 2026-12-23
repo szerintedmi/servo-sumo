@@ -16,7 +16,7 @@ export const stopDrawing = (context: BrowserContext) => context.addInitScript(()
  * second on any computer. All else about training stays real. Whether robots learn is for training.test.ts and protocol.test.ts.
  */
 const fakeTraining = (context: BrowserContext) => context.route('**/assets/browser-worker-*.js', r => r.fulfill({ contentType: 'text/javascript',
-  body: `onmessage = ({ data: r }) => setTimeout(() => postMessage({ id: r.id, scores: r.candidates?.map(c => (c.seed ?? 0) % 7) }), 100);` }));
+  body: `onmessage = ({ data: r }) => setTimeout(() => postMessage({ id: r.id, scores: r.type === 'each' ? r.seeds.map(s => s % 7) : r.candidates?.map(c => (c.seed ?? 0) % 7) }), 100);` }));
 
 export const test = base.extend<object, { server: string }>({
   /**

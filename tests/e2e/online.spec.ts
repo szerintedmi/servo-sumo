@@ -324,7 +324,24 @@ test('an agent connects with the address alone, and this page trains for it', as
   await page.getByRole('button', { name: 'Save robot' }).click();
   await page.getByRole('button', { name: 'Save as a copy' }).click();
   await expect.poll(async () => (await tool('robots')).garage.length).toBe(3);
-  // While an agent trains it, it is locked until the player stops that.
+  // Stopping lets the computer that trains it finish its check. The page follows that by itself.
+  const last = await tool('train', { name: 'Iron Ann', lesson: 'move', rounds: 50, ...small }), code = last.open.split('/').at(-1);
+  const work = async (path: string, data: object) => (await request.post(`/api/work${path}`, { headers: { authorization: `Bearer ${code}` }, data: { runner: 'r', finishes: true, ...data } })).json();
+  const { job } = await work('', {});
+  await page.goto('/#/garage');
+  // A slow double click: the second one comes after the page has changed under the mouse, and is not a second thought.
+  const at = (await page.getByRole('button', { name: 'Stop training Iron Ann', exact: true }).boundingBox())!, [x, y] = [at.x + at.width / 2, at.y + at.height / 2];
+  await page.mouse.click(x, y);
+  await expect(banner).toContainText('Its training is ending');
+  await expect(page.getByRole('button', { name: 'Stop training Iron Ann without the check' })).toBeVisible();
+  await page.mouse.click(x, y);
+  await expect(page.getByRole('button', { name: 'Stop training Iron Ann without the check' })).toBeEnabled();
+  expect((await tool('training')).state).toBe('stopping');
+  await expect(link('Build Iron Ann')).toHaveCount(0);
+  await work(`/${job.id}`, { state: 'finished' });
+  await expect(link('Build Iron Ann')).toBeVisible();
+  // While an agent trains it, it is locked until the player stops that. With nobody at it, that is at once.
+  await page.goto('/#/account');
   await tool('train', { name: 'Iron Ann', lesson: 'move', rounds: 50, ...small });
   await page.goto('/#/garage');
   await expect(banner).toContainText('Your agent is training it');

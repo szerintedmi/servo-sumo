@@ -230,6 +230,9 @@ input[type='range']::-moz-range-thumb { width: 1rem; height: 1rem; border-radius
 .fold[open] summary { margin-bottom: .4rem; }
 .check .portrait { width: 2.6rem; }
 .tally .count { font: 400 1.9rem/1 var(--display); }
+.result-note { margin: 0; padding: .6rem .8rem; background: var(--sky); border-radius: 4px; }
+.result-note .btn { display: block; margin-top: .6rem; }
+.result-note[hidden] { display: none; }
 .tally .now { font-weight: 700; }
 .chart svg { display: block; width: 100%; height: 130px; background: var(--paper); border-radius: 4px; touch-action: pan-y; }
 .chart text { font: 500 12px Maru, sans-serif; fill: var(--soft); }
@@ -240,6 +243,8 @@ input[type='range']::-moz-range-thumb { width: 1rem; height: 1rem; border-radius
 .chart .lesson { font-weight: 700; }
 .chart .avg { fill: none; stroke: var(--ink); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .dot { fill: var(--red); stroke: var(--paper); stroke-width: 2; }
+.chart .band { fill: var(--ink); opacity: .12; }
+.chart .kept { stroke: var(--ink); stroke-width: 2; stroke-dasharray: 4 3; }
 .chart .cross { stroke: var(--soft); }
 .readout { margin-top: .3rem; font-size: .92rem; color: var(--soft); font-variant-numeric: tabular-nums; }
 

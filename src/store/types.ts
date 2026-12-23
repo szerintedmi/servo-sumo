@@ -18,7 +18,7 @@ export interface RobotRecord {
   /** Set when the design itself is from another version of the game. It can only be exported or deleted. */
   unusable?: boolean;
   /** The player's agent is training it, so only its name can change. */
-  training?: { round: number; of: number };
+  training?: { id: string; round: number; of: number; /** Asked to stop, it is checking what it learned. */ stopping?: true };
   /** Whose garage it is in. None: it was made before there was a player. */
   player?: string | null;
   /** Why the server does not have its latest state, if it refused it. */
@@ -55,8 +55,8 @@ export interface RobotStore {
   update(id: string, patch: RobotPatch, was?: Pick<RobotRecord, 'design' | 'brain' | 'player'>): Promise<RobotRecord>;
   /** `was`: what the player saw when they chose to delete it. Throws `Elsewhere` if it is no longer like that. */
   remove(id: string, was: Pick<RobotRecord, 'name' | 'design' | 'brain' | 'player'>): Promise<void>;
-  /** Stops an agent's training. */
-  stop(id: string): Promise<void>;
+  /** Stops an agent's training, but not a later one of the same robot. `now`: without waiting for the check of what it learned. */
+  stop(id: string, training: string, now?: boolean): Promise<void>;
   /** The player signed out. Their robots wait here, out of sight, until they are back. */
   leave(): Promise<void>;
   /**

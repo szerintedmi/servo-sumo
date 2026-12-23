@@ -21,7 +21,7 @@ export async function work(code: string | undefined, pool: () => WorkerPool): Pr
     idle: b => { busy = b; return false; },
     begin: j => { jobs++; say({ training: j.robot, rounds: j.of, done: j.done ?? 0 }); },
     lap: (_, l) => { if (l.round % 10 === 0) say(l); },
-    end: (j, state, error) => { failed = state === 'failed'; process.stdout.write(`${JSON.stringify({ robot: j.robot, state, ...(error && { error }) })}\n`); },
+    end: (j, state, note) => { failed = state === 'failed'; process.stdout.write(`${JSON.stringify({ robot: j.robot, state, ...(note && { [failed ? 'error' : 'result']: note }) })}\n`); },
   }).catch(e => {
     if (!(e instanceof Final)) throw e;
     throw new Problem(e.message.startsWith('The game has been updated') ? 'The game has been updated since this command was made. Ask your agent to call training for the new one.' : e.message);

@@ -38,10 +38,10 @@ export async function runScreen([token = '']: string[]): Promise<Screen> {
         fill(actions, h('button', { type: 'button', class: 'btn', onclick: () => { stop.abort(); rest('Paused.', 'It goes on from the last saved round.', 'Go on training'); } }, 'Pause'));
       },
       lap(j, l) { if (signal.aborted) return; bar.value = l.round; status.textContent = `Training ${j.robot}`; detail.textContent = `${DOING[l.drill]}. Round ${l.round} of ${j.of}, average score ${l.average.toFixed(1)}`; },
-      end(j, state, error) {
+      end(j, state, note) {
         if (signal.aborted) return;
         training = false;
-        after = state === 'finished' ? `${j.robot} has finished training.` : state === 'stopped' ? `The training of ${j.robot} was stopped.` : `The training of ${j.robot} failed. ${error ?? ''}`;
+        after = state === 'finished' ? `${j.robot} has finished training. ${note ?? ''}` : state === 'stopped' ? `The training of ${j.robot} was stopped. ${note ?? ''}` : `The training of ${j.robot} failed. ${note ?? ''}`;
       },
     }).catch(e => { if (!signal.aborted && !closed) rest('This page can do no more training.', e instanceof Final && e.message.startsWith('The game') ? 'The game has been updated. Reload this page to go on.' : message(e)); });
   }

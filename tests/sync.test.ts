@@ -12,7 +12,7 @@ const status = (s: number) => Object.assign(new Error(`status ${s}`), { status: 
 class Server implements Remote {
   online = true; player: Owner | null = null; full = false; n = 0; /** Loses the answer to the next upload. */ lose = false; /** Something that happens just before a deletion arrives. */ before?: () => void; broken = ''; gone = new Set<string>();
   robots = new Map<string, { name: string; design: typeof design; brain: ReturnType<typeof brainOf> | null; rev: string; createdAt: number }>();
-  training: { robot: string; round: number; of: number } | null = null;
+  training: { id: string; robot: string; round: number; of: number } | null = null;
   private reach() { if (!this.online) throw new Error('offline'); }
   /** What an agent or another browser does. */
   set(id: string, name: string, brain = brainOf(1), d = design) { this.robots.set(id, { name, design: d, brain, rev: `v${++this.n}`, createdAt: this.n }); }
@@ -29,7 +29,7 @@ class Server implements Remote {
     return { rev: this.robots.get(id)!.rev };
   }
   async remove(id: string, base: string) { this.reach(); this.before?.(); if (this.robots.has(id) && this.robots.get(id)!.rev !== base) throw status(409); if (this.training?.robot === id) throw status(423); this.robots.delete(id); }
-  async stop() { this.reach(); this.training = null; }
+  async stop(id: string, training: string) { this.reach(); if (this.training?.robot === id && this.training.id === training) this.training = null; }
 }
 class Memory implements Local {
   map = new Map<string, Saved>(); owner: Owner | null = null; leaving: string[] = [];
@@ -77,12 +77,15 @@ describe('the garage', () => {
   test('locks a robot in training, and unlocks it when that is stopped', async () => {
     server.player = ann;
     const r = await make('Bot');
-    server.training = { robot: r.id, round: 2, of: 9 };
-    expect(await store.robot(r.id)).toMatchObject({ training: { round: 2, of: 9 } });
+    server.training = { id: 't2', robot: r.id, round: 2, of: 9 };
+    expect(await store.robot(r.id)).toMatchObject({ training: { id: 't2', round: 2, of: 9 } });
     await expect(store.update(r.id, { brain: brainOf(5) }, r)).rejects.toThrow(Elsewhere);
     await expect(store.remove(r.id, r)).rejects.toThrow(Elsewhere);
     expect((await store.robot(r.id))!.brain!.generations).toBe(1);
-    await store.stop(r.id);
+    // One that is over by now has nothing to do with this one.
+    await store.stop(r.id, 't1');
+    expect((await store.robot(r.id))!.training).toBeTruthy();
+    await store.stop(r.id, 't2');
     expect((await store.update(r.id, { brain: brainOf(5) }, r)).brain!.generations).toBe(5);
   });
 });

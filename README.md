@@ -65,6 +65,7 @@ bun scripts/counter.ts --target dozer            # can one robot be beaten on pu
 bun scripts/ablate.ts --robot dozer              # which part makes it win?
 bun scripts/explore.ts --seed 1 --count 6 --out runs.jsonl   # random builds; then --report or --again runs.jsonl
 bun scripts/playoff.ts --from runs.jsonl                     # the best random builds against each other and the house
+bun scripts/keep-rule.ts --seeds 1 --out k1.jsonl            # which brain should training keep? Then --report k1.jsonl
 ```
 
 ## AI agents

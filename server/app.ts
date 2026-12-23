@@ -145,8 +145,10 @@ export function createApp({ db, ranked, physics, origin, keys, dist = 'dist', fe
     }
     if (path.length === 3 && route === 'POST garage' && act === 'stop') {
       const p = same();
-      // It may have finished just now, which is as good.
-      if (garage.busy(p) === id) garage.stop(p);
+      const q = new URL(req.url).searchParams, t = garage.now(p);
+      // Names the training the player saw. That may have finished just now, which is as good, but another one on the same robot must go on.
+      if (!q.get('training')) throw new Refused(400, 'This page is out of date. Reload it to stop the training.');
+      if (t?.robot === id && t.id === q.get('training')) garage.stop(p, q.has('now'));
       return json({});
     }
     // Here `id` is the robot's id in the player's garage, and the robot comes along as it is there now.
@@ -172,7 +174,7 @@ export function createApp({ db, ranked, physics, origin, keys, dist = 'dist', fe
     for (let i = 0; ; i++) {
       // Whoever hung up must not get the job, or nobody would do it.
       if (req.signal.aborted) return new Response(null, { status: 499 });
-      const c = garage.claim(who(), runner, v.game);
+      const c = garage.claim(who(), runner, v.game, v.finishes === true);
       if (c.job || v.wait !== true || i >= 25) return json(c);
       await new Promise(ok => setTimeout(ok, 1000));
     }

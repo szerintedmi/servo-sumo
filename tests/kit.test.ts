@@ -52,6 +52,11 @@ describe('the garage', () => {
     await expect(lab.train({ name: 'Al' })).rejects.toThrow(/is training/);
     expect(await lab.training(30)).toMatchObject({ state: 'finished', round: 2 });
     expect((await lab.robot('al')).rounds_trained).toBe(2);
+    // Long enough for a check of what to keep.
+    await lab.train({ name: 'Al', lesson: 'move', rounds: 5, pairs: 2, episodes: 1 });
+    const end = await lab.training(60) as { saved_rounds: number };
+    expect(end).toMatchObject({ state: 'finished', round: 5, result: expect.stringMatching(/in (160|320) tests, against .* before this training/) });
+    expect((await lab.robot('al')).rounds_trained).toBe(2 + end.saved_rounds);
     await lab.train({ name: 'Al', lesson: 'move', rounds: 1000, pairs: 2, episodes: 1 });
     await new Promise(ok => setTimeout(ok, 300));
     expect(await lab.stop()).toMatchObject({ state: 'stopped' });
@@ -423,11 +428,30 @@ describe('training for an agent elsewhere', () => {
     expect(kept.at(-1)).toMatchObject({ round: 7, brain: { generations: 5 } });
     expect(new Set(kept.map(k => k.round))).toEqual(new Set([3, 7]));
     expect(sent.at(-1).state).toBe('finished');
+    // This computer did only four rounds of the last drill, too few to check.
+    expect(sent.at(-1).check).toBeUndefined();
+  });
+  it('passes on what a drill began with, so that a job closed during the check is still checked', async () => {
+    const c = { ...await course(), of: 6, plan: [['move', 6]] as [any, number][] }, stop = new AbortController();
+    // Closed as soon as the last round is saved.
+    const first = await play(c, (_, b) => { if (b.round === 6 && b.brain) stop.abort(); return { go: true }; }, stop);
+    expect(first.kept.map(k => [k.round, k.began])).toEqual([[5, 0], [6, 0]]);
+    const next = await play({ ...c, brain: first.kept[1].brain, done: 6, began: { round: 0, brain: c.brain } });
+    expect(next.sent).toHaveLength(1);
+    expect(next.sent[0]).toMatchObject({ state: 'finished', check: { drill: 'move' } });
+    expect([0, 6]).toContain(next.sent[0].kept);
   });
   it('names its game when it asks for work, and gives up if the server has another', async () => {
     const asked: any[] = [];
     await expect(run({ signal: new AbortController().signal, pool, game: 'old', begin() {}, lap() {}, end() {}, idle: () => true, async call(_, body) { asked.push(body); return { job: null, game: 'new' }; } })).rejects.toThrow(/updated/);
-    expect(asked).toMatchObject([{ game: 'old' }]);
+    expect(asked).toMatchObject([{ game: 'old', finishes: true }]);
+  });
+  it('checks what it learned when it is asked to stop early', async () => {
+    const c = { ...await course(), of: 500, plan: [['move', 500]] as [any, number][] };
+    const { sent, ends } = await play(c, (_, b) => ({ go: true, ...(b.round >= 5 && { stop: true }) }));
+    expect(ends).toEqual(['stopped']);
+    expect(sent.at(-1)).toMatchObject({ state: 'finished', check: { drill: 'move' } });
+    expect(Math.max(...sent.map(b => b.round ?? 0))).toBeLessThan(10);
   });
   it('stops when told to, and hands the job back when it is closed', async () => {
     const told = await play(await course(), () => ({ go: false }));

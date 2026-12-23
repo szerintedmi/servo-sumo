@@ -94,6 +94,15 @@ UPDATE garage SET rev = lower(hex(randomblob(16)));
 `, `
 -- Counted before every fight in the background.
 CREATE INDEX fights_glitch ON fights(game, a_version, b_version) WHERE reason = 'glitch';
+`, `
+-- Which brain a training kept in the end, and why, in words.
+ALTER TABLE trainings ADD COLUMN result TEXT;
+`, `
+-- When it was asked to stop. It then has a little time to finish its round and check what it learned.
+ALTER TABLE trainings ADD COLUMN stopped_at INTEGER NOT NULL DEFAULT 0;
+`, `
+-- 1: whoever trains knows how to finish up when asked to stop. Pages and commands from before that don't.
+ALTER TABLE trainings ADD COLUMN finishes INTEGER NOT NULL DEFAULT 0;
 `];
 
 export function openDb(path: string): Database {

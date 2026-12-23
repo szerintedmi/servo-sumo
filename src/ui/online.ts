@@ -54,7 +54,7 @@ const garage: Remote = {
   get: id => call('GET', robotPath(id)),
   put: (id, robot, base, player) => call('PUT', robotPath(id), { robot: JSON.parse(robot), base }, player, 8000),
   remove: (id, base, player) => call('DELETE', robotPath(id), { base }, player, 8000),
-  stop: (id, player) => call('POST', `${robotPath(id)}/stop`, undefined, player),
+  stop: (id, training, player, now) => call('POST', `${robotPath(id)}/stop?training=${encodeURIComponent(training)}${now ? '&now' : ''}`, undefined, player),
 };
 export const online = {
   garage,

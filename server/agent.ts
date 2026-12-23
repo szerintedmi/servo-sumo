@@ -129,20 +129,21 @@ export class Agent {
   async training(wait = 0) {
     const kit = await this.s.kit(), until = Date.now() + wait * 1000;
     let t = this.s.garage.status(this.me.id);
-    while (t && !t.waiting && t.state === 'running' && Date.now() < until) { await pause(1000); t = this.s.garage.status(this.me.id); }
+    while (t && !t.waiting && (t.state === 'running' || t.state === 'stopping') && Date.now() < until) { await pause(1000); t = this.s.garage.status(this.me.id); }
     // The code for training is new after a disconnect, so that this agent does not know it. Nothing may wait between here and the answer.
     this.allowed();
     if (!t) return { state: 'none', note: 'Nothing has been trained yet.' };
-    const { token, waiting, saved, error, ...rest } = t;
+    const { token, waiting, saved, error, result, ...rest } = t;
     return {
-      ...rest, saved_rounds: saved, ...(error && { error }),
+      ...rest, saved_rounds: saved, ...(error && { error }), ...(result && { result }),
+      ...(t.state === 'stopping' && { note: 'It ends within a few seconds and then checks what it learned, to keep the better brain. Call training again for the result. stop with now ends it at once, without the check.' }),
       ...(waiting && {
         state: 'waiting for a computer', open: `${this.s.origin}/#/run/${token}`, or_run: `npx -y ${kit} work ${token}`,
         note: 'Training runs on your user\'s computer. If you can run commands there, run "or_run" in the background; it ends when the training is done. Otherwise give your user the link "open" and ask them to keep that page open. It also picks up later trainings. Then call training to follow it.',
       }),
     };
   }
-  async stop() { this.s.garage.stop(this.me.id); return this.training(); }
+  async stop(now?: boolean) { this.s.garage.stop(this.me.id, now); return this.training(); }
 
   async practice(ref: string, against?: string[], fights = 4) {
     const id = this.me.id;
@@ -245,8 +246,8 @@ export const TOOLS: Command<Agent>[] = [
     name: 'train', needs: ['name'], about: 'Trains a robot with the game\'s own evolution strategy. It runs on your user\'s computer, not on the server: the answer has a link to a page for your user to open and keep open, and a command that does the same if you can run commands on their computer. Follow it with training. Progress is saved as it goes.',
     args: { ...TRAIN, name: NAME, rounds: { ...TRAIN.rounds, maximum: 10_000 }, against: { ...AGAINST, description: `Sparring partners. ${AGAINST.description}` } }, run: (on, a) => on.train(a as never),
   },
-  { name: 'training', kind: 'reads', about: 'How the running or last training is going. The score is per drill: when sparring, 4 to 6 is winning everything and -6 to -4 is losing everything.', args: { wait: { type: 'integer', description: 'Seconds to wait for it to finish before answering. Default 0.', minimum: 0, maximum: 45 } }, run: (on, a) => on.training(a.wait) },
-  { name: 'stop', about: 'Stops the training. What was saved so far is kept.', args: {}, run: on => on.stop() },
+  { name: 'training', kind: 'reads', about: 'How the running or last training is going. The score is per drill: when sparring, 4 to 6 is winning everything and -6 to -4 is losing everything. When it has finished, result says how it did in test fights against the brain from before, and which one was kept.', args: { wait: { type: 'integer', description: 'Seconds to wait for it to finish before answering. Default 0.', minimum: 0, maximum: 45 } }, run: (on, a) => on.training(a.wait) },
+  { name: 'stop', about: 'Stops the training. If a computer is at it, that ends it within a few seconds, perhaps some rounds later, and then checks whether the training did harm: follow it with training.', args: { now: { type: 'boolean', description: 'End it at once with what was saved so far, without the check.' } }, run: (on, a) => on.stop(a.now) },
   { name: 'practice', kind: 'reads', needs: ['name'], about: `Practice fights, changing nothing. Shows wins and losses per opponent, how they ended, and which parts broke off. At most ${LIMITS.practicePerDay} fights a day.`, args: { name: NAME, against: AGAINST, fights: { type: 'integer', description: 'Fights against each opponent. Default 4.', minimum: 1, maximum: 20 } }, run: (on, a) => on.practice(a.name, a.against, a.fights) },
   { name: 'fight', needs: ['name'], about: 'Ranked fights. The first one enters the robot in the ranking, later ones bring its entry up to date. One per version is enough: the server then runs about 350 more by itself until the rating is reliable, so look at ranking some minutes later. Its name, design and brain become public, so ask your user first. The server picks an opponent near its rating. "opponent_id" can be used to practise or spar against that opponent.', args: { name: NAME, times: { type: 'integer', description: 'How many, one after another. Default 1.', minimum: 1, maximum: 10 } }, run: (on, a) => on.fight(a.name, a.times) },
   { name: 'ranking', kind: 'reads', about: `${local('ranking').about} Has the id of every robot.`, args: local('ranking').args, run: async (on, a) => on.ranking(a.top) },

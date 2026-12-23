@@ -5,7 +5,7 @@ export const LIMITS = { robots: 5, fightsPerDay: 200, fightGapMs: 3000, near: 6,
  * The fights the server runs by itself. `margin`: a rating is settled once its typical error is this small, or after `most`
  * fights that count, and it has met everyone who is settled. `each`: so many times each, or fewer once that would take a
  * robot more than `meetings` fights in all. `glitches`: a robot whose fights broke the physics this often gets no more.
- * `pairGlitches`: after so many between the same two, they needn't meet any more. `versionsPerDay`: how many new builds or
+ * `pairGlitches`: after so many between the same two, they meet no more. `versionsPerDay`: how many new builds or
  * trainings of a player get them in a day. `busy`: the share of one processor core they may use. `upset`: one won against this much more Elo is shown to everyone, if the ratings are sure
  * enough to call it one.
  */

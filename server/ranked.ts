@@ -28,8 +28,11 @@ function progress({ margin, matches }: { margin: number; matches: number }): num
 
 /** How often each pair meets before a rating is settled, with so many opponents for everyone. */
 export const meetings = (foes: number) => Math.min(RATING.each, Math.floor(RATING.meetings / Math.max(1, foes)));
-/** Whether a pair has yet to meet that often. Glitches don't count, but a pair that has nothing else is given up. */
-const unmet = (m: { tries: number; n: number } | undefined, least: number) => (m?.n ?? 0) < least && (m ? m.tries - m.n : 0) < RATING.pairGlitches;
+type Meetings = { tries: number; n: number } | undefined;
+/** Whether a pair glitched so often that it gets no more fights in the background. */
+const hopeless = (m: Meetings) => !!m && m.tries - m.n >= RATING.pairGlitches;
+/** Whether a pair has yet to meet that often. Glitches don't count. */
+const unmet = (m: Meetings, least: number) => (m?.n ?? 0) < least && !hopeless(m);
 
 interface Row { id: string; player_id: string | null; name: string; version_id: string; elo: number; wins: number; losses: number; draws: number; matches: number; margin: number; settled: number; ready: number; retired: number }
 /** Fights between the current versions of two robots. `tries` counts glitches too. */
@@ -187,7 +190,7 @@ export class Ranked {
     // The same number for every pair, or one would wait for fights that the other doesn't want.
     const field = this.eligible(list.filter(r => r.active)), able = new Set(field.map(r => at.get(r.id)!)), least = meetings(field.length - 1);
     // Only settled opponents have to be met: a newcomer meets everyone itself. Who is settled stays so while the rating is
-    // sure enough, also when the number goes up because somebody left.
+    // sure enough, also when the number goes up because somebody left. `rate` makes up for what they miss.
     const missing = (i: number) => able.has(i) && [...able].some(j => j !== i && settled[j] && (!list[j].player_id || list[j].player_id !== list[i].player_id) && unmet(pairs.get(`${list[i].id} ${list[j].id}`), least));
     // One after another, so that of two that settle together the second still waits for their fights.
     for (const i of list.map((_, i) => i).sort((a, b) => counted[a] - counted[b])) settled[i] = +((fits[i].margin <= RATING.margin || counted[i] >= RATING.most) && (!!settled[i] || !missing(i)));
@@ -201,7 +204,8 @@ export class Ranked {
   /**
    * Runs one fight for the robot that needs it most, behind everything players wait for. False if there is nobody left to help.
    * First it meets everyone a few times, as a rating can't tell who has trouble with whom. After that, those it has met
-   * least and that are near its rating, as the others would tell us little.
+   * least and that are near its rating, as the others would tell us little. With every rating settled, pairs that still
+   * have not met often enough do so, for instance because one of them could not fight for a while.
    */
   async rate(): Promise<boolean> {
     const pairs = this.rerate();
@@ -210,14 +214,14 @@ export class Ranked {
     const tries = new Map<string, number>();
     for (const [k, p] of pairs) { const [id] = k.split(' '); tries.set(id, (tries.get(id) ?? 0) + p.tries); }
     // Whoever may not have these fights is no opponent in them either.
-    const sound = this.eligible(field), least = meetings(sound.length - 1), needy = sound.filter(r => !r.settled).sort((a, b) => (tries.get(a.id) ?? 0) - (tries.get(b.id) ?? 0));
-    for (const me of needy) {
+    const sound = this.eligible(field), least = meetings(sound.length - 1), queue = sound.sort((a, b) => a.settled - b.settled || (tries.get(a.id) ?? 0) - (tries.get(b.id) ?? 0));
+    for (const me of queue) {
       // Nobody can lift one of their robots with another.
-      const foes = sound.filter(r => r.id !== me.id && (!r.player_id || r.player_id !== me.player_id));
-      if (!foes.length) continue;
+      const foes = sound.filter(r => r.id !== me.id && (!r.player_id || r.player_id !== me.player_id) && !hopeless(pairs.get(`${me.id} ${r.id}`)));
+      const due = foes.filter(r => unmet(pairs.get(`${me.id} ${r.id}`), least)), choice = due.length || me.settled ? due : foes;
+      if (!choice.length) continue;
       const worth = (r: Entry) => { const p = expectedScore(me.elo, r.elo); return p * (1 - p) / (1 + (pairs.get(`${me.id} ${r.id}`)?.tries ?? 0)) * (1 + Math.random() / 10); };
-      const due = foes.filter(r => unmet(pairs.get(`${me.id} ${r.id}`), least));
-      const foe = (due.length ? due : foes).map(r => ({ r, w: worth(r) })).reduce((a, b) => (b.w > a.w ? b : a)).r, seed = randomInt(2 ** 31), sides = randomInt(2) ? [me, foe] : [foe, me];
+      const foe = choice.map(r => ({ r, w: worth(r) })).reduce((a, b) => (b.w > a.w ? b : a)).r, seed = randomInt(2 ** 31), sides = randomInt(2) ? [me, foe] : [foe, me];
       try {
         const o = await this.physics.fight([this.version(sides[0].version_id)!, this.version(sides[1].version_id)!], seed, true);
         this.recordQuiet(sides, seed, o);
@@ -239,7 +243,7 @@ export class Ranked {
       const now = sides.map(r => this.db.query('SELECT * FROM robots WHERE id = ? AND version_id = ? AND ready = 1 AND retired = 0').get(r.id, r.version_id) as Row | null);
       if (!now[0] || !now[1]) return;
       const [a, b] = now, won = o.winner === null ? null : now[o.winner], lost = o.winner === null ? null : now[1 - o.winner];
-      // While ratings are rough, a surprise only means that one was wrong. At least one always is a little: settled robots get no fights.
+      // While ratings are rough, a surprise only means that one was wrong. At least one mostly is a little: settled robots hardly get any fights.
       const upset = !!won && !!lost && lost.elo - won.elo >= Math.max(RATING.upset, 2 * Math.hypot(won.margin, lost.margin));
       this.write(randomUUID(), null, seed, a!, b!, o, !upset);
     })();

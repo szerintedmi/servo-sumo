@@ -890,6 +890,29 @@ describe('background fights', () => {
     // Both can still fight others.
     expect(ranked['eligible'](ids.map(id => ({ ...row(id), born: 0 })))).toHaveLength(3);
   });
+  test('stop at the glitch limit of a pair also while the ratings are rough', async () => {
+    const ids = crowd(3), [a, b] = ids, both = [a, b].map(id => row(id).version_id);
+    db.run('UPDATE robots SET spread = 300, margin = 300 WHERE ready = 1');
+    // Only these two don't get on.
+    db.run("UPDATE versions SET design = json_set(design, '$.who', robot_id) WHERE robot_id IN ('c0', 'c1', 'c2')");
+    let i = 0;
+    ranked['physics'] = { weigh: async () => 3, fight: async f => (f.every(x => (x.design as any).who !== 'c2') ? { winner: null, reason: 'glitch', time: 1 } : { ...result, winner: (i++ % 2) as 0 | 1 }) };
+    await settle();
+    expect(db.query("SELECT count(*) AS n FROM fights WHERE reason = 'glitch'").get()).toEqual({ n: RATING.pairGlitches });
+    expect(ranked['eligible'](ids.map(id => ({ ...row(id), born: 0 }))).map(r => r.version_id)).toEqual(expect.arrayContaining(both));
+    expect(ranks(ids)).toEqual([1, 1, 1]);
+  });
+  test('make up for meetings that settled robots missed, without taking their ranks', async () => {
+    const ids = crowd(3), [a, b, c] = ids;
+    meet(a, c, 10); meet(b, c, 10);
+    ranked['failed'].set(row(a).version_id, 3);
+    expect(await settle()).toBe(0); expect(ranks(ids)).toEqual([1, 1, 1]);
+    // As after a restart of the server.
+    ranked = new Ranked(db, { weigh: async () => 3, fight: async () => result }, 'game-1');
+    let n = 0;
+    while (await ranked.rate()) { n++; expect(ranks(ids)).toEqual([1, 1, 1]); }
+    expect(n).toBe(RATING.each); expect(ranked.matchups().pairs).toHaveLength(3);
+  });
   test('have a robot that comes back meet those who came meanwhile', async () => {
     const v = await guest(); await fight(v);
     const [{ id }] = await mine(v), [x, y] = crowd(2);
@@ -994,8 +1017,12 @@ describe('background fights', () => {
     db.run('UPDATE robots SET ready = 0 WHERE player_id IS NULL AND id != ?', [foe.id]);
     result = { winner: null, reason: 'glitch', time: 1 };
     await settle();
-    expect(glitches()).toBe(RATING.glitches);
+    // Not all from one opponent, whose fault it may be.
+    expect(glitches()).toBe(RATING.pairGlitches);
     db.run('UPDATE robots SET ready = id = ? WHERE player_id IS NULL', [next.id]);
+    await settle();
+    expect(glitches()).toBe(RATING.glitches);
+    db.run('UPDATE robots SET ready = id = ? WHERE player_id IS NULL', [trained[2].id]);
     expect(await ranked.rate()).toBe(false);
     expect(glitches()).toBe(RATING.glitches);
     result = { winner: 0, reason: 'ring-out', time: 5 };

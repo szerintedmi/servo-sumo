@@ -86,6 +86,11 @@ CREATE TABLE trainings (
   player_id TEXT PRIMARY KEY REFERENCES players(id) ON DELETE CASCADE, token TEXT NOT NULL UNIQUE, seen_at INTEGER NOT NULL, id TEXT NOT NULL, robot TEXT NOT NULL, course TEXT NOT NULL, lesson TEXT NOT NULL,
   "of" INTEGER NOT NULL, round INTEGER NOT NULL DEFAULT 0, saved INTEGER NOT NULL DEFAULT 0, drill TEXT NOT NULL, score REAL, average REAL, seconds INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL, error TEXT, runner TEXT, beat_at INTEGER NOT NULL) STRICT;
+`, `
+-- The garage is now the player's only one: browsers keep a copy. rev: new with every change, so a copy can tell that it is out of date.
+-- brain can be the JSON null: a robot from the website that was never trained.
+ALTER TABLE garage ADD COLUMN rev TEXT NOT NULL DEFAULT '';
+UPDATE garage SET rev = lower(hex(randomblob(16)));
 `];
 
 export function openDb(path: string): Database {

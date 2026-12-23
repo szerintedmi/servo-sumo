@@ -16,6 +16,7 @@ export class Players {
     this.db.query('INSERT INTO players (id, name, created_at) VALUES (?, ?, ?)').run(p.id, name, Date.now());
     return p;
   }
+  exists(id: string): boolean { return !!this.db.query('SELECT 1 FROM players WHERE id = ?').get(id); }
   rename(id: string, name: string) { this.db.query('UPDATE players SET name = ? WHERE id = ?').run(name, id); }
   /** Empty until someone who signed in without playing first has chosen one. */
   name(id: string): string { return (this.db.query('SELECT name FROM players WHERE id = ?').get(id) as { name: string }).name; }

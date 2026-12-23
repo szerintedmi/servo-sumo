@@ -3,14 +3,16 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import type { Design } from '../src/core/design.ts';
 import type { Lesson, Plan } from '../src/core/lessons.ts';
 import type { Fighter } from '../src/core/match.ts';
-import type { Brain } from '../src/core/policy.ts';
+import { robotXml } from '../src/core/mjcf.ts';
+import { type Brain, newBrain } from '../src/core/policy.ts';
 import type { EsOptions } from '../src/core/training.ts';
-import { brainProblem, slug } from '../src/store/transfer.ts';
+import { brainProblem, importRobot, slug } from '../src/store/transfer.ts';
 import type { Claim } from '../src/workers/runner.ts';
 import { Problem } from '../kit/commands.ts';
 import { LIMITS } from './limits.ts';
+import { Refused } from './ranked.ts';
 
-/** A robot that a player's agent keeps on the server. `id` is its source in the ranking. */
+/** A robot in a player's garage, which their browsers and agents share. `id` is its source in the ranking. */
 export interface Kept { id: string; name: string; design: Design; brain: Brain }
 type State = 'queued' | 'running' | 'finished' | 'stopped' | 'failed';
 interface Row { player_id: string; token: string; seen_at: number; id: string; robot: string; course: string; lesson: Lesson; of: number; round: number; saved: number; drill: string; score: number | null; average: number | null; seconds: number; state: State; error: string | null; runner: string | null; beat_at: number }
@@ -38,22 +40,31 @@ export function moveTraining(db: Database, from: string, to: string) {
   db.query('UPDATE OR IGNORE trainings SET player_id = ? WHERE player_id = ?').run(to, from);
 }
 
-/** What agents connected over /mcp work with: robots, and the training that the player's own computer does for them. */
+/** Agents always get a brain to work with. A design from another version of the game may not even have motors to count. */
+function untrained(d: Design): Brain { try { return newBrain(robotXml(d, 'a').motors, 1); } catch { return newBrain([], 1); } }
+
+/** A player's robots, and the training that their own computer does for their agents. */
 export class Garage {
   constructor(private db: Database, private game: string) { this.clear(); }
-  /** Forgets robots whose training no longer fits the game after an update, and trainings that involve one. */
+  /**
+   * Forgets what robots have learned if it no longer fits the game after an update, and trainings that involve one. The robots
+   * stay, untrained: browsers would delete their copies too.
+   */
   private clear() {
-    const old = (b: unknown) => brainProblem(b) !== null;
+    const old = (b: unknown) => b !== null && brainProblem(b) !== null, reset = new Set<string>();
     this.db.transaction(() => {
-      for (const r of this.db.query('SELECT player_id, id, brain FROM garage').all() as Record<string, string>[]) if (old(JSON.parse(r.brain))) this.remove(r.player_id, r.id);
+      for (const r of this.db.query('SELECT player_id, id, brain FROM garage').all() as Record<string, string>[]) if (old(JSON.parse(r.brain))) {
+        this.db.query("UPDATE garage SET brain = 'null', rev = ? WHERE player_id = ? AND id = ?").run(randomUUID(), r.player_id, r.id);
+        reset.add(`${r.player_id} ${r.id}`);
+      }
       for (const t of this.db.query('SELECT player_id, robot, course FROM trainings').all() as Record<string, string>[]) {
-        if (!this.db.query('SELECT 1 FROM garage WHERE player_id = ? AND id = ?').get(t.player_id, t.robot) || (JSON.parse(t.course) as Course).sparring.some(f => old(f.brain))) this.db.query('DELETE FROM trainings WHERE player_id = ?').run(t.player_id);
+        if (reset.has(`${t.player_id} ${t.robot}`) || !this.db.query('SELECT 1 FROM garage WHERE player_id = ? AND id = ?').get(t.player_id, t.robot) || (JSON.parse(t.course) as Course).sparring.some(f => old(f.brain))) this.db.query('DELETE FROM trainings WHERE player_id = ?').run(t.player_id);
       }
     })();
   }
 
   // ---- robots
-  all(player: string): Kept[] { return (this.db.query('SELECT id, name, design, brain FROM garage WHERE player_id = ? ORDER BY created_at').all(player) as Record<string, string>[]).map(r => ({ id: r.id, name: r.name, design: JSON.parse(r.design), brain: JSON.parse(r.brain) })); }
+  all(player: string): Kept[] { return (this.db.query('SELECT id, name, design, brain FROM garage WHERE player_id = ? ORDER BY created_at, rowid').all(player) as Record<string, string>[]).map(r => ({ id: r.id, name: r.name, design: JSON.parse(r.design) as Design, brain: JSON.parse(r.brain) as Brain | null })).map(r => ({ ...r, brain: r.brain ?? untrained(r.design) })); }
   /** By id or name. Null if there is none. */
   find(player: string, ref: string): Kept | null {
     const all = this.all(player), hits = all.filter(r => r.id === ref), named = hits.length ? hits : all.filter(r => slug(r.name) === slug(ref));
@@ -65,16 +76,53 @@ export class Garage {
     if (!r) throw new Problem(`There is no "${ref}" in your garage. You have: ${this.all(player).map(x => x.name).join(', ') || 'nothing yet'}.`);
     return r;
   }
-  put(player: string, r: Omit<Kept, 'id'> & { id?: string }): Kept {
-    const id = r.id ?? randomUUID(), now = Date.now();
+  put(player: string, r: Omit<Kept, 'id'> & { id?: string }): Kept { const { id } = this.write(player, r); return { ...r, id }; }
+  private write(player: string, r: { id?: string; name: string; design: Design; brain: Brain | null }): { id: string; rev: string } {
+    const id = r.id ?? randomUUID(), rev = randomUUID();
     this.db.transaction(() => {
       if (!this.db.query('SELECT 1 FROM garage WHERE player_id = ? AND id = ?').get(player, id) && this.all(player).length >= LIMITS.garage) throw new Problem(`Your garage holds ${LIMITS.garage} robots. Delete one first.`);
-      this.db.query(`INSERT INTO garage (player_id, id, name, design, brain, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-        ON CONFLICT (player_id, id) DO UPDATE SET name = ?3, design = ?4, brain = ?5`).run(player, id, r.name, JSON.stringify(r.design), JSON.stringify(r.brain), now);
+      this.db.query(`INSERT INTO garage (player_id, id, name, design, brain, created_at, rev) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        ON CONFLICT (player_id, id) DO UPDATE SET name = ?3, design = ?4, brain = ?5, rev = ?7`).run(player, id, r.name, JSON.stringify(r.design), JSON.stringify(r.brain), Date.now(), rev);
     })();
-    return { ...r, id };
+    return { id, rev };
   }
   remove(player: string, id: string) { this.db.query('DELETE FROM garage WHERE player_id = ? AND id = ?').run(player, id); }
+
+  // ---- for the player's browsers, which keep a copy of the garage
+  list(player: string) { return this.db.query('SELECT id, rev FROM garage WHERE player_id = ? ORDER BY created_at, rowid').all(player) as { id: string; rev: string }[]; }
+  /** A robot as the website keeps it, where one that has learned nothing has no brain. */
+  copy(player: string, id: string) {
+    const r = this.db.query('SELECT name, design, brain, rev, created_at FROM garage WHERE player_id = ? AND id = ?').get(player, id) as { name: string; design: string; brain: string; rev: string; created_at: number } | null;
+    if (!r) throw new Refused(404, 'This robot no longer exists.');
+    const b = JSON.parse(r.brain) as Brain | null;
+    return { name: r.name, design: JSON.parse(r.design) as Design, brain: b && (b.generations || b.version || b.net) ? b : null, rev: r.rev, createdAt: r.created_at };
+  }
+  /** Saves a browser's copy. `base`: the rev it was made from, null for a new robot. Refuses if the robot has changed since. */
+  save(player: string, id: string, base: unknown, file: string): { rev: string } {
+    let r: ReturnType<typeof importRobot>;
+    try { r = importRobot(file); } catch (e) { throw new Refused(400, (e as Error).message); }
+    return this.db.transaction(() => {
+      const { rev = null } = this.db.query('SELECT rev FROM garage WHERE player_id = ? AND id = ?').get(player, id) as { rev: string } | null ?? {}, now = rev === null ? null : this.copy(player, id);
+      if (rev !== base) throw new Refused(409, 'This robot has been changed elsewhere, by your agent or in another window.');
+      // A new name does not get in the way of a training.
+      if (now && JSON.stringify([now.design, now.brain]) === JSON.stringify([r.design, r.brain])) return { rev: this.write(player, { ...this.get(player, id), name: r.name }).rev };
+      this.unlocked(player, id);
+      return { rev: this.write(player, { ...r, id }).rev };
+    })();
+  }
+  /** Deletes the version `base`, and no other. One that is already gone is fine. */
+  discard(player: string, id: string, base: unknown) {
+    this.db.transaction(() => {
+      const now = this.db.query('SELECT rev FROM garage WHERE player_id = ? AND id = ?').get(player, id) as { rev: string } | null;
+      if (now && now.rev !== base) throw new Refused(409, 'This robot has been changed elsewhere, by your agent or in another window.');
+      this.unlocked(player, id); this.remove(player, id);
+    })();
+  }
+  /** Whether a browser that has these versions, by id, has everything. */
+  covered(player: string, safe: Record<string, unknown>) { return this.list(player).every(r => Object.hasOwn(safe, r.id) && safe[r.id] === r.rev); }
+  private unlocked(player: string, id: string) { if (this.busy(player) === id) throw new Refused(423, 'Your agent is training this robot. Wait until that is finished, or stop it in the garage.'); }
+  /** The training under way. */
+  now(player: string): { robot: string; round: number; of: number } | null { const r = this.row(player); return r && this.busy(player) ? { robot: r.robot, round: r.round, of: r.of } : null; }
 
   // ---- training
   private row(player: string) { return this.db.query('SELECT * FROM trainings WHERE player_id = ?').get(player) as Row | null; }

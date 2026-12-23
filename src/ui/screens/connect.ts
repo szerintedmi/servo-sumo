@@ -1,9 +1,12 @@
+import { store } from '../../store/index.ts';
 import { needPlayer, signIn, whoami } from '../account.ts';
 import { h, message } from '../dom.ts';
 import { online } from '../online.ts';
 import type { Screen } from '../screen.ts';
 
 const page = (title: string, ...body: Parameters<typeof h>[2][]): Screen => ({ title, el: h('div', { class: 'page' }, h('div', { class: 'empty' }, h('h1', {}, title), body)) });
+/** Robots made here before there was a player move to the garage, where the agent looks for them. */
+const bring = () => store.robots();
 const home = () => h('a', { class: 'btn main', href: '#/leaderboard' }, 'Go to the leaderboard');
 
 /** Where Claude, Codex and others send the player when they connect to /mcp. Anyone can use any name, so the page says where the answer goes. */
@@ -15,7 +18,7 @@ async function appScreen(query: string): Promise<Screen> {
   const err = h('p', { class: 'field-error', role: 'alert' });
   const send = async (player: string | null) => location.replace((await online.authorize(query, player)).to);
   const act = (b: HTMLButtonElement, fn: () => Promise<void>) => async () => { err.textContent = ''; b.disabled = true; try { await fn(); } catch (e) { err.textContent = message(e); } b.disabled = false; };
-  const allow: HTMLButtonElement = h('button', { type: 'button', class: 'btn main', onclick: () => void act(allow, async () => { const player = p?.name ? p.id : await needPlayer(); if (player) await send(player); })() }, 'Allow');
+  const allow: HTMLButtonElement = h('button', { type: 'button', class: 'btn main', onclick: () => void act(allow, async () => { const player = p?.name ? p.id : await needPlayer(); if (player) { await bring(); await send(player); } })() }, 'Allow');
   const cancel: HTMLButtonElement = h('button', { type: 'button', class: 'btn', onclick: () => void act(cancel, () => send(null))() }, 'Cancel');
   return page(`Connect ${app.name}?`,
     h('p', {}, h('b', {}, app.name), ' wants to play Servo Sumo ', p?.name ? ['as ', h('b', {}, p.name)] : 'under your name', '. Your answer goes to ', app.local ? 'a program on this computer' : h('b', {}, app.host), '.'),
@@ -42,7 +45,7 @@ export async function connectScreen([port = '', state = '', challenge = '']: str
     err.textContent = ''; allow.disabled = true;
     try {
       const player = p?.name ? p.id : await needPlayer();
-      if (player) answer({ code: (await online.connect(challenge, player)).code });
+      if (player) { await bring(); answer({ code: (await online.connect(challenge, player)).code }); }
     } catch (e) { err.textContent = message(e); }
     allow.disabled = false;
   } }, 'Allow');

@@ -25,7 +25,7 @@ claude mcp add --transport http servo-sumo {{origin}}/mcp
 3. Follow it with `training`, then `practice` and see who beats you.
 4. `fight`, once your user agrees. Each result has a link where they can watch it.
 
-Robots built this way are kept in a garage on the server, up to {{garage}} per player. It is separate from the garage on the website and from the one of the command line. `adopt` brings in a robot that your user entered in the ranking from the website. A player has one training at a time.
+You and your user share one garage, up to {{garage}} robots: what you build appears on the website, and robots from there appear here. So a robot may have changed since you last looked, and one that you train is locked for your user until the training ends or is stopped. The command line has a garage of its own. `adopt` brings in a robot that was entered in the ranking from there. A player has one training at a time.
 
 {{tools}}
 

@@ -102,7 +102,7 @@ export class Agent {
     };
   }
   async robot(ref: string) { const r = this.find(ref); return { ...await this.describe(r), design: r.design }; }
-  /** Puts a robot that the player entered from the website into the garage, as the same robot. */
+  /** Puts a robot that is only in the ranking, such as one from the command line, into the garage as the same robot. */
   adopt(id: string, as?: string) {
     const r = this.s.ranked.mine(this.me.id).find(x => x.id === id), f = r?.active ? this.s.ranked.fighter(id) : null, name = cleanName(as ?? r?.name ?? '');
     if (!r || !f || !r.source) throw new Problem('None of your robots in the ranking has that id. The tool robots lists them.');
@@ -222,9 +222,9 @@ export const TOOLS: Command<Agent>[] = [
   { name: 'build', needs: ['name'], about: local('build').about, args: { ...local('build').args, like: { type: 'string', description: 'Instead of a design: copy this robot, with its training. Takes a house robot, one of yours, or the id of a robot in the ranking. A house robot is a good start.' } }, run: (on, a) => on.build(a as never) },
   { name: 'rename', needs: ['name', 'to'], about: local('rename').about, args: { ...local('rename').args, name: NAME }, run: async (on, a) => on.rename(a.name, a.to) },
   { name: 'delete', kind: 'removes', needs: ['name'], about: 'Deletes a robot from your garage, with its training. This cannot be undone.', args: { name: NAME }, run: async (on, a) => on.remove(a.name) },
-  { name: 'robots', kind: 'reads', about: 'Lists the robots in your garage, the house robots, and your robots in the ranking. "ranked_id" is the id of a garage robot in the ranking.', args: {}, run: async on => on.robots() },
+  { name: 'robots', kind: 'reads', about: 'Lists the robots in the garage, which you share with your user on the website, the house robots, and your robots in the ranking. "ranked_id" is the id of a garage robot in the ranking.', args: {}, run: async on => on.robots() },
   { name: 'robot', kind: 'reads', needs: ['name'], about: 'One robot: design, cost, weight, motors and network.', args: { name: { type: 'string', description: 'Any robot: yours, a house robot, or the id of a robot in the ranking.' } }, run: (on, a) => on.robot(a.name) },
-  { name: 'adopt', needs: ['id'], about: 'Brings a robot that your user entered in the ranking from the website into your garage, so that you can train it and fight on as the same robot.', args: { id: { type: 'string', description: 'The id of the ranked robot, as robots lists it.' }, name: { type: 'string', description: 'Name to give it. Default: the one it has.' } }, run: async (on, a) => on.adopt(a.id, a.name) },
+  { name: 'adopt', needs: ['id'], about: 'Brings a robot of your user that is in the ranking but not in the garage, such as one made with the command line, into the garage, so that you can train it and fight on as the same robot.', args: { id: { type: 'string', description: 'The id of the ranked robot, as robots lists it.' }, name: { type: 'string', description: 'Name to give it. Default: the one it has.' } }, run: async (on, a) => on.adopt(a.id, a.name) },
   {
     name: 'train', needs: ['name'], about: 'Trains a robot with the game\'s own evolution strategy. It runs on your user\'s computer, not on the server: the answer has a link to a page for your user to open and keep open, and a command that does the same if you can run commands on their computer. Follow it with training. Progress is saved as it goes.',
     args: { ...TRAIN, name: NAME, rounds: { ...TRAIN.rounds, maximum: 10_000 }, against: { ...AGAINST, description: `Sparring partners. ${AGAINST.description}` } }, run: (on, a) => on.train(a as never),

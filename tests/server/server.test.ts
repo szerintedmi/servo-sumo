@@ -599,6 +599,53 @@ describe('agents at /mcp', () => {
     expect((await rpc(key, 'ping')).status).toBe(401);
     for (const t of ['apps', 'garage', 'trainings']) expect(db.query(`SELECT * FROM ${t}`).all()).toEqual([]);
   }, 20_000);
+  test('the website and agents share one garage', async () => {
+    const v = await guest(), { access_token: key } = await connect(v), put = (id: string, robot: unknown, base: string | null) => v.json('PUT', `/api/garage/${id}`, { robot, base });
+    const list = async () => (await v.json('GET', '/api/garage')).body, read = async (id: string) => (await v.json('GET', `/api/garage/${id}`)).body;
+    expect((await new Visitor().json('GET', '/api/garage')).body).toEqual({ gone: [], player: null, robots: [], training: null });
+    // From the website to the agent, trained or not.
+    const { rev } = (await put('web-1', file('Webby'), null)).body;
+    expect((await put('web-2', { ...file('Blank'), brain: null }, null)).status).toBe(200);
+    expect((await tool(key, 'robots')).garage).toMatchObject([{ id: 'web-1', name: 'Webby' }, { id: 'web-2', name: 'Blank', rounds_trained: 0 }]);
+    expect((await read('web-2')).brain).toBeNull();
+    // And back. A version from before the agent's change is refused.
+    await tool(key, 'rename', { name: 'Webby', to: 'Weber' });
+    expect(await read('web-1')).toMatchObject({ name: 'Weber', design: one.design });
+    expect((await put('web-1', file('Webby'), rev)).status).toBe(409);
+    expect((await put('web-1', file('Webby'), null)).status).toBe(409);
+    expect((await put('web-3', { ...file(), design: { root: { type: 'bomb', size: 'm' } } }, null)).status).toBe(400);
+    const { id } = await tool(key, 'build', { name: 'Iron Ann', like: one.id });
+    expect(await list()).toMatchObject({ player: { id: v.id(), guest: true }, robots: [{ id: 'web-1' }, { id: 'web-2' }, { id }], training: null });
+    // Locked while an agent trains it, except for the name.
+    await tool(key, 'train', { name: 'web-2', lesson: 'move', rounds: 5 });
+    const now = await read('web-2');
+    expect((await list()).training).toEqual({ robot: 'web-2', round: 0, of: 5 });
+    expect((await put('web-2', file('Blank'), now.rev)).status).toBe(423);
+    expect((await v.json('DELETE', '/api/garage/web-2', { base: now.rev })).status).toBe(423);
+    const named = await put('web-2', { ...file('Blanka'), brain: null }, now.rev);
+    expect(named.status).toBe(200);
+    expect((await v.json('POST', '/api/garage/web-2/stop')).status).toBe(200);
+    expect((await tool(key, 'training')).state).toBe('stopped');
+    const last = await put('web-2', file('Blanka'), named.body.rev);
+    expect(last.status).toBe(200);
+    // Only the version the player saw can be deleted.
+    expect((await v.json('DELETE', '/api/garage/web-2', { base: named.body.rev })).status).toBe(409);
+    expect((await v.json('DELETE', '/api/garage/web-2', { base: last.body.rev })).status).toBe(200);
+    // Nobody else gets near it, and a page that shows someone else changes nothing.
+    const w = await guest('Eve');
+    expect((await w.json('GET', '/api/garage/web-1')).status).toBe(404);
+    v.shows = w.id();
+    expect((await v.json('DELETE', '/api/garage/web-1', { base: null })).status).toBe(412);
+    v.shows = null;
+    // The account goes only if the page has everything. If the answer gets lost, the page can ask.
+    const gone = async (id: string) => (await w.json('GET', `/api/garage?left=${id},${w.id()}`)).body.gone, me = v.id();
+    expect(await gone(me)).toEqual([]);
+    const safe = Object.fromEntries((await list()).robots.map((r: any) => [r.id, r.rev]));
+    await tool(key, 'rename', { name: 'Weber', to: 'Late' });
+    expect((await v.json('DELETE', '/api/me', { garage: safe })).status).toBe(409);
+    expect((await v.json('DELETE', '/api/me', { garage: { ...safe, 'web-1': (await read('web-1')).rev } })).status).toBe(200);
+    expect(await gone(me)).toEqual([me]);
+  }, 20_000);
   /** A robot and a training that waits. Skips the tool's short wait for an open page. */
   async function waiting(key: string, name = 'Bot') {
     await tool(key, 'build', { name, like: one.id });
@@ -648,17 +695,20 @@ describe('agents at /mcp', () => {
     expect(await link(key)).toBe(next);
     expect((await work(next, '', {})).body.job.robot).toBe('Bot');
   }, 20_000);
-  test('robots that no longer fit after an update are gone, with their training', async () => {
-    const { access_token: key } = await connect(await guest());
+  test('training that no longer fits after an update is gone, but every robot stays', async () => {
+    const v = await guest(), { access_token: key } = await connect(v);
+    // One from the website that was never trained.
+    const blank = (await v.json('PUT', '/api/garage/blank', { robot: { ...file('Blank'), brain: null }, base: null })).body.rev;
     await tool(key, 'build', { name: 'Fits', like: one.id });
     await waiting(key, 'Old');
     new Garage(db, 'game-1');
-    expect((await tool(key, 'robots')).garage).toHaveLength(2);
+    expect((await tool(key, 'robots')).garage).toHaveLength(3);
     expect((await tool(key, 'training')).robot).toBe('Old');
     const { brain } = db.query("SELECT brain FROM garage WHERE name = 'Old'").get() as { brain: string }, b = JSON.parse(brain);
     db.query("UPDATE garage SET brain = ? WHERE name = 'Old'").run(JSON.stringify({ ...b, theta: b.theta.slice(2) }));
     new Garage(db, 'game-1');
-    expect((await tool(key, 'robots')).garage).toMatchObject([{ name: 'Fits' }]);
+    expect((await tool(key, 'robots')).garage).toMatchObject([{ name: 'Blank' }, { name: 'Fits', rounds_trained: house[one.id].brain.generations }, { name: 'Old', rounds_trained: 0 }]);
+    expect((await v.json('GET', '/api/garage/blank')).body.rev).toBe(blank);
     expect((await tool(key, 'training')).state).toBe('none');
   }, 20_000);
   test('neither an outdated runner nor one that hung up takes the job', async () => {

@@ -1,6 +1,7 @@
 import type { Design } from '../core/design.ts';
 import type { Fighter } from '../core/match.ts';
 import { exportRobot } from '../store/transfer.ts';
+import type { Remote } from '../store/sync.ts';
 import type { MatchRecord, ReplayData, RobotRecord } from '../store/types.ts';
 
 /** What the server (server/app.ts) answers. */
@@ -22,9 +23,12 @@ export interface OnlineRobot {
 export type RankedRobot = OnlineRobot & { rank: number | null; form: ('win' | 'loss' | 'draw')[] };
 export interface OnlineFight { match: MatchRecord; data: ReplayData | null }
 
-async function call<T>(method: string, path: string, body?: unknown, player?: string): Promise<T> {
+/** `status`: what the server answered. */
+class Refused extends Error { status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
+/** `wait`: gives up after this many milliseconds. Reading always does. */
+async function call<T>(method: string, path: string, body?: unknown, player?: string, wait = method === 'GET' ? 8000 : 0): Promise<T> {
   let r: Response;
-  try { r = await fetch(`/api/${path}`, { method, ...(method === 'GET' && { signal: AbortSignal.timeout(8000) }), ...(body !== undefined && { body: JSON.stringify(body) }),
+  try { r = await fetch(`/api/${path}`, { method, ...(wait && { signal: AbortSignal.timeout(wait) }), ...(body !== undefined && { body: JSON.stringify(body) }),
     headers: { ...(body !== undefined && { 'content-type': 'application/json' }), ...(player && { 'x-player': player }) } }); }
   catch { throw new Error('The server cannot be reached. Check your connection.'); }
   // Something else answers when the page runs without its server.
@@ -32,10 +36,20 @@ async function call<T>(method: string, path: string, body?: unknown, player?: st
   const v = await r.json();
   // Another tab signed out, or signed in as someone else.
   if (r.status === 401 || r.status === 412) dispatchEvent(new Event('account-stale'));
-  if (!r.ok) throw new Error((v as { error?: string }).error ?? `The server answered ${r.status}.`);
+  if (!r.ok) throw new Refused(r.status, (v as { error?: string }).error ?? `The server answered ${r.status}.`);
   return v as T;
 }
+const robotPath = (id: string) => `garage/${encodeURIComponent(id)}`;
+/** The garage must not keep the player waiting for long: this browser's copy will do. */
+const garage: Remote = {
+  list: left => call('GET', `garage${left.length ? `?left=${left.map(encodeURIComponent).join()}` : ''}`),
+  get: id => call('GET', robotPath(id)),
+  put: (id, robot, base, player) => call('PUT', robotPath(id), { robot: JSON.parse(robot), base }, player, 8000),
+  remove: (id, base, player) => call('DELETE', robotPath(id), { base }, player, 8000),
+  stop: (id, player) => call('POST', `${robotPath(id)}/stop`, undefined, player),
+};
 export const online = {
+  garage,
   me: () => call<Me>('GET', 'me'),
   join: (name: string) => call<Me>('POST', 'guest', { name }),
   // `player` is whom the page shows. The server refuses if someone else is signed in by now.
@@ -51,7 +65,8 @@ export const online = {
   apps: () => call<{ id: string; name: string; host: string; since: number }[]>('GET', 'apps'),
   disconnect: (id: string, player: string) => call('DELETE', `apps/${encodeURIComponent(id)}`, undefined, player),
   signOut: () => call('POST', 'logout'),
-  forget: (player: string) => call('DELETE', 'me', undefined, player),
+  /** `garage`: the versions of the robots that this browser has. The server refuses if it has others, which would be lost. */
+  forget: (player: string, garage: Record<string, string>) => call('DELETE', 'me', { garage }, player, 15_000),
   board: () => call<RankedRobot[]>('GET', 'board'),
   mine: () => call<OnlineRobot[]>('GET', 'robots'),
   fights: () => call<MatchRecord[]>('GET', 'fights'),

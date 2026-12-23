@@ -10,7 +10,7 @@ import { fill, h, message, segmented, toast } from '../dom.ts';
 import { online, type OnlineRobot, type Standings, standings } from '../online.ts';
 import { elo, eloChange, fighter, newSeed, paintPair, problems, rulesText } from '../robot-info.ts';
 import type { Screen } from '../screen.ts';
-import { banner } from '../widgets.ts';
+import { banner, missing } from '../widgets.ts';
 
 export async function arenaScreen([mineId, foeId]: string[]): Promise<Screen> {
   const mj = await loadPhysics();
@@ -84,6 +84,11 @@ export async function arenaScreen([mineId, foeId]: string[]): Promise<Screen> {
   }
   /** The server decides and stores the fight first, then this shows it. Leaving can't dodge a loss. */
   async function ranked(a: RobotRecord, player: string) {
+    // It may have learned something elsewhere since this page opened.
+    const now = await store.robot(a.id);
+    if (closed) return;
+    if (!now) throw missing();
+    a = now;
     const { match: rec, data } = await online.challenge(a, player);
     if (closed) return;
     if (!data) throw new Error('It was fought, but cannot be shown.');

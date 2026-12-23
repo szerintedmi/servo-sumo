@@ -133,6 +133,37 @@ test('a first fight does not go to a player who signed in from another tab meanw
   await expect(page.locator('.clock')).toBeVisible();
 });
 
+test('an agent\'s rename stops a deletion, and a switch of player keeps unsaved work out of the other garage', async ({ page }) => {
+  await own(page, 'Mine');
+  await fightAs(page, 'First');
+  await page.goto('/#/garage');
+  await page.getByRole('button', { name: 'More for Mine' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.evaluate(async () => {
+    const { player, robots: [{ id }] } = await (await fetch('/api/garage')).json(), { rev, ...r } = await (await fetch(`/api/garage/${id}`)).json();
+    await fetch(`/api/garage/${id}`, { method: 'PUT', headers: { 'x-player': player.id }, body: JSON.stringify({ base: rev, robot: { ...r, format: 'servo-sumo-robot', version: 1, name: 'Renamed' } }) });
+  });
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByText('Mine was not deleted.')).toBeVisible();
+  await page.getByRole('link', { name: 'Build Renamed' }).click();
+  await page.locator('[data-path="top"]').click();
+  await page.locator('[data-part="spinner"]').click();
+  // An account, unlike a guest, comes back to its robots. So the browser must take the first player for one.
+  await page.route('**/api/garage', async r => { const v = await (await r.fetch()).json(); if (v.player) v.player.guest = false; await r.fulfill({ json: v }); });
+  await page.evaluate(() => localStorage.setItem('servo-sumo-owner', JSON.stringify({ ...JSON.parse(localStorage.getItem('servo-sumo-owner')!), guest: false })));
+  await page.evaluate(async () => {
+    const { player } = await (await fetch('/api/me')).json();
+    // The other tab also deletes the robot, so nothing here tells any more whose it was.
+    await new Promise<void>(ok => { const open = indexedDB.open('servo-sumo'); open.onsuccess = () => { const t = open.result.transaction('robots', 'readwrite'); t.objectStore('robots').clear(); t.oncomplete = () => { open.result.close(); ok(); }; }; });
+    await fetch('/api/me', { method: 'DELETE', headers: { 'x-player': player.id } });
+    await fetch('/api/guest', { method: 'POST', body: JSON.stringify({ name: 'Second' }) });
+  });
+  await page.getByRole('button', { name: 'Save robot' }).click();
+  await expect(page.getByText('Someone else is playing now')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await page.evaluate(async () => (await (await fetch('/api/garage')).json()).robots)).toEqual([]);
+});
+
 /** The providers themselves are tested with the server. This is what the page makes of the answers. */
 test('signing in, choosing a name, and signing out', { tag: '@drawn' }, async ({ page }) => {
   let player: { id: string; name: string; linked: string[] } | null = null;
@@ -210,6 +241,7 @@ test('connect an agent, which then plays under the same name', { tag: '@drawn' }
 });
 
 test('an agent connects with the address alone, and this page trains for it', async ({ page, request, baseURL }) => {
+  await own(page, 'Early');
   const redirect = `${baseURL}/healthz`, verifier = 'v'.repeat(50), challenge = createHash('sha256').update(verifier).digest('base64url');
   const { client_id } = await (await request.post('/oauth/register', { data: { client_name: 'Claude', redirect_uris: [redirect] } })).json();
   await page.goto(`/oauth/authorize?${new URLSearchParams({ response_type: 'code', client_id, redirect_uri: redirect, code_challenge: challenge, code_challenge_method: 'S256', state: 'a/b' })}`);
@@ -224,6 +256,8 @@ test('an agent connects with the address alone, and this page trains for it', as
   const { access_token } = await (await request.post('/oauth/token', { form: { grant_type: 'authorization_code', client_id, code: back.get('code')!, redirect_uri: redirect, code_verifier: verifier } })).json();
   const tool = async (name: string, args: object = {}) => JSON.parse((await (await request.post('/mcp', { headers: { authorization: `Bearer ${access_token}` }, data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } } })).json()).result.content[0].text);
 
+  // A robot from before there was a player is there from the start.
+  expect((await tool('robots')).garage).toMatchObject([{ name: 'Early' }]);
   await tool('build', { name: 'Iron Ann', like: 'zippy' });
   const before = (await tool('robot', { name: 'Iron Ann' })).rounds_trained, small = { pairs: 2, episodes: 1 };
   const { open } = await tool('train', { name: 'Iron Ann', lesson: 'move', rounds: 2000, ...small });
@@ -242,6 +276,48 @@ test('an agent connects with the address alone, and this page trains for it', as
   await expect(page.getByText('Iron Ann has finished training.')).toBeVisible();
   expect(await tool('training')).toMatchObject({ state: 'finished', round: 3, saved_rounds: 3 });
   expect((await tool('robot', { name: 'Iron Ann' })).rounds_trained).toBeGreaterThan(before + 7);
+
+  // It is in the player's garage like any other robot.
+  const link = (name: string) => page.getByRole('link', { name, exact: true }), banner = page.locator('.banner').filter({ has: page.getByRole('heading', { name: 'Iron Ann', exact: true }) });
+  await page.goto('/#/garage');
+  await link('Build Iron Ann').click();
+  await page.locator('[data-path="top"]').click();
+  await page.locator('[data-part="spinner"]').click();
+  await page.getByRole('button', { name: 'Save robot' }).click();
+  await expect(page.getByText(/Saved Iron Ann/)).toBeVisible();
+  const mine = await tool('robot', { name: 'Iron Ann' });
+  expect(mine.design.root.slots.top.type).toBe('spinner');
+  // The agent changes it while the workshop is open.
+  await page.getByRole('button', { name: 'Remove spinner' }).click();
+  await tool('build', { name: 'Iron Ann', like: 'dozer' });
+  problems.length = 0;
+  await page.getByRole('button', { name: 'Save robot' }).click();
+  await page.getByRole('button', { name: 'Save as a copy' }).click();
+  await expect(page.getByRole('heading', { name: 'Iron Ann copy', level: 1 })).toBeVisible();
+  // With the training it had here, not what the agent put in its place.
+  expect((await tool('robot', { name: 'Iron Ann copy' })).rounds_trained).toBe(mine.rounds_trained);
+  // A robot that the agent deletes meanwhile can be kept as well.
+  await page.locator('[data-path="top"]').click();
+  await page.locator('[data-part="spinner"]').click();
+  await tool('delete', { name: 'Iron Ann copy' });
+  await page.getByRole('button', { name: 'Save robot' }).click();
+  await page.getByRole('button', { name: 'Save as a copy' }).click();
+  await expect.poll(async () => (await tool('robots')).garage.length).toBe(3);
+  // While an agent trains it, it is locked until the player stops that.
+  await tool('train', { name: 'Iron Ann', lesson: 'move', rounds: 50, ...small });
+  await page.goto('/#/garage');
+  await expect(banner).toContainText('Your agent is training it');
+  await expect(link('Build Iron Ann')).toHaveCount(0);
+  await page.screenshot({ path: 'test-results/garage-training.png', fullPage: true });
+  await page.getByRole('button', { name: 'Stop training Iron Ann' }).click();
+  await expect(link('Build Iron Ann')).toBeVisible();
+  expect((await tool('training')).state).toBe('stopped');
+  // And without a connection it is still there.
+  await page.route('**/api/**', r => r.abort());
+  await link('Train Iron Ann').click();
+  await expect(page.getByRole('button', { name: 'Start training' })).toBeVisible();
+  await page.unroute('**/api/**');
+  problems.length = 0;
 
   await page.goto('/#/account');
   await page.getByRole('button', { name: 'Disconnect Claude' }).click();

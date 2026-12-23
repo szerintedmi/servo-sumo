@@ -219,15 +219,18 @@ test('parts that break off are listed, and are back when the fight starts over',
   });
   await page.getByRole('link', { name: 'Leaderboard', exact: true }).click();
   await page.getByRole('link', { name: /^Replay Fragile/ }).click();
-  const lost = page.locator('.lost').filter({ hasText: 'Lost: ' }), skip = page.getByRole('button', { name: 'Skip to the result' });
+  const body = page.getByRole('meter', { name: /^Body of/ }), lost = page.locator('.lost').filter({ hasText: 'Lost: ' }), skip = page.getByRole('button', { name: 'Skip to the result' });
   await skip.click();
   await expect(lost.first()).toContainText(/(wheel|armour)/);
-  const all = await lost.allTextContents();
+  const all = await lost.allTextContents(), bodies = () => body.evaluateAll(x => x.map(e => Number(e.getAttribute('aria-valuenow')))), worn = await bodies();
+  expect(Math.min(...worn)).toBeLessThan(100);
   // In one go, so that the fight cannot get anywhere before it is paused.
   await page.evaluate(() => { for (const t of ['Watch again', 'Pause']) [...document.querySelectorAll('button')].find(b => b.textContent === t)!.click(); });
   await expect(lost).toHaveCount(0);
+  expect(await bodies()).toEqual([100, 100]);
   await skip.click();
   await expect.poll(() => lost.allTextContents()).toEqual(all);
+  expect(await bodies()).toEqual(worn);
 });
 
 test('training from an older version counts as none', async ({ page }) => {

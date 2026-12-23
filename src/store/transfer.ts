@@ -52,7 +52,7 @@ export function brainProblem(v: unknown): string | null {
   if (shape) return shape;
   const need = paramCount(v.motors.length, v.net as Net | undefined);
   if (v.net !== undefined && need > NET_LIMITS.weights) return `Its network has ${need} weights, the limit is ${NET_LIMITS.weights}.`;
-  if (v.theta.length !== need) return `Its training data has the wrong length: ${v.theta.length} weights instead of ${need}.`;
+  if (v.theta.length !== need) return `Its training data has the wrong length: ${v.theta.length} weights instead of ${need}. It may be from an older version of the game.`;
   if (!v.theta.every(x => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < 1e4)) return 'Its training data contains invalid numbers.';
   if (!count(v.version) || !count(v.generations)) return 'Its training data is damaged.';
   return null;

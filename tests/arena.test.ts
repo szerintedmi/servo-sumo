@@ -5,7 +5,7 @@ import { HOUSE } from '../src/core/house.ts';
 import { type Fighter, Match } from '../src/core/match.ts';
 import { robotXml } from '../src/core/mjcf.ts';
 import { loadPhysics, type Mujoco } from '../src/core/physics.ts';
-import { newBrain, paramCount, Policy } from '../src/core/policy.ts';
+import { BASE_OBS, newBrain, paramCount, Policy } from '../src/core/policy.ts';
 import { Rng } from '../src/core/rng.ts';
 import { CONTROL_DT, type Rules, SIMPLE_RULES } from '../src/core/rules.ts';
 
@@ -113,7 +113,7 @@ describe('arena', () => {
         a.step(null, null);
       }
     }
-    it('breaks parts by hard hits, never the core, and mends on reset', () => {
+    it('breaks parts by hard hits, never the body, and mends on reset', () => {
       const a = tough(), mass = a.mass();
       crash(a);
       expect(a.breaks.length).toBeGreaterThan(0);
@@ -137,6 +137,96 @@ describe('arena', () => {
       expect(first.breaks.length).toBeGreaterThan(0);
       expect(run(used)).toEqual(first);
       expect(run(tough())).toEqual(first);
+    });
+  });
+
+  describe('body damage', () => {
+    const body = (over: Partial<Rules> = {}, id = 'dozer') => { const a = pair(rules({ breakForce: 40, bodyTough: 1, ...over }), id); a.reset(1); return a; };
+    /** Wears a body down to a share of what it can take, as hits would. */
+    const hurt = (a: Arena, side: 0 | 1, share: number) => { const p = (a as unknown as { pieces: { side: number; path: string; tough: number; hurt: number }[] }).pieces.find(p => p.side === side && !p.path)!; p.hurt = share * p.tough; };
+    const strength = (a: Arena) => Array.from(a.model.actuator_forcerange as Float64Array);
+    /** b drives into a until it is decided. */
+    function ram(a: Arena) {
+      for (let k = 0; k < 400 && !a.outcome; k++) {
+        const v = a.data.qvel, p = a.pose(0), q = a.pose(1), d = Math.hypot(p.x - q.x, p.y - q.y), at = a.model.jnt_dofadr[mj.mj_name2id(a.model, 3, 'b|root')];
+        v[at] = 4 * (p.x - q.x) / d; v[at + 1] = 4 * (p.y - q.y) / d;
+        a.step(null, null);
+      }
+    }
+    it('wears by hits until the body is destroyed, and mends on reset', () => {
+      const a = body({ bodyTough: .02, ringRadius: 4 });
+      ram(a);
+      expect(a.outcome).toMatchObject({ reason: 'destroyed' });
+      const { winner } = a.outcome!;
+      expect([a.wear(0, ''), a.wear(1, '')].map(w => w === 1)).toEqual([winner !== 0, winner !== 1]);
+      a.reset(1);
+      expect([a.outcome, a.wear(0, ''), a.wear(1, '')]).toEqual([null, 0, 0]);
+    });
+    it.each([[0, 1], [1, 0]] as const)('robot %i loses with its body', (side, winner) => {
+      const a = body();
+      hurt(a, side, .99); a.step(null, null);
+      expect(a.outcome).toBeNull();
+      hurt(a, side, 1); a.step(null, null);
+      expect(a.outcome).toMatchObject({ winner, reason: 'destroyed' });
+      // The winner takes no more damage, whatever happens to it now.
+      const left = a.wear(winner, '');
+      ram(a); for (let i = 0; i < 50; i++) a.step(null, null);
+      expect(a.wear(winner, '')).toBe(left);
+    });
+    it('is a draw when both are destroyed at once', () => {
+      const a = body();
+      hurt(a, 0, 1); hurt(a, 1, 1.5); a.step(null, null);
+      expect(a.outcome).toMatchObject({ winner: null, reason: 'destroyed' });
+    });
+    it('counts before a rival leaving the ring in the same step', () => {
+      const a = body();
+      hurt(a, 0, 1); place(a, 'b', SIMPLE_RULES.ringRadius + .3, 0); a.step(null, null);
+      expect(a.outcome).toMatchObject({ winner: 1, reason: 'destroyed' });
+    });
+    it('weakens the motors that are left, lets a wreck go limp, and gives all strength back on reset', () => {
+      const a = body({ bodyLoss: .3 }), full = strength(a), n = full.length / 2, other = full.slice(n);
+      hurt(a, 0, .5); a.step(null, null);
+      strength(a).slice(0, n).forEach((f, i) => expect(f).toBeCloseTo(.85 * full[i], 9));
+      expect(strength(a).slice(n)).toEqual(other);
+      (a as unknown as { snap(p: unknown): void; pieces: { side: number; path: string }[] }).snap((a as unknown as { pieces: { side: number; path: string }[] }).pieces.find(p => p.side === 0 && p.path === 'fl'));
+      hurt(a, 0, .8); a.step(null, null);
+      const off = a.motors[0].findIndex(m => m.id === 'fl.roll');
+      strength(a).slice(0, n).forEach((f, i) => expect(f).toBeCloseTo(i >> 1 === off ? 0 : .76 * full[i], 9));
+      hurt(a, 0, 1); a.step(null, null);
+      expect(strength(a).slice(0, n).every(f => f === 0)).toBe(true);
+      a.reset(1);
+      expect(strength(a)).toEqual(full);
+    });
+    it('tells both brains how worn each body is', () => {
+      const a = body(), m = a.motors[0].length, see = (side: 0 | 1) => { const p = new Policy(m, new Float64Array(paramCount(m))); a.observe(side, p); return Array.from(p.obs.slice(BASE_OBS - 2, BASE_OBS)); };
+      hurt(a, 0, .25); hurt(a, 1, .5); a.step(null, null);
+      expect(see(0)).toEqual([a.wear(0, ''), a.wear(1, '')]);
+      expect(see(1)).toEqual([a.wear(1, ''), a.wear(0, '')]);
+      expect(a.wear(1, '')).toBeGreaterThanOrEqual(.5);
+    });
+    it('changes nothing when it is off', () => {
+      const run = (over: Partial<Rules>) => { const a = body(over); ram(a); return { a: { ...a.pose(0) }, b: { ...a.pose(1) }, outcome: a.outcome, breaks: a.breaks, wear: a.wear(0, '') }; };
+      const off = run({ bodyTough: null });
+      expect(off.wear).toBe(0);
+      expect({ ...run({ bodyTough: 1e9, bodyLoss: 0 }), wear: 0 }).toEqual(off);
+    });
+    it('ends the same way every time, also in a used arena', () => {
+      const make = () => { const m = new Match(mj, fighter('knocker', 1), fighter('dozer', 2), 4, rules({ breakForce: 40, bodyTough: .1, ringRadius: 4 })); open.push(m); return m; };
+      // Real brains, and a push so that they surely meet.
+      const run = (m: Match) => {
+        m.reset(4);
+        for (let k = 0; k < 400 && !m.arena.outcome; k++) {
+          const v = m.arena.data.qvel, p = m.arena.pose(0), q = m.arena.pose(1), at = m.arena.model.jnt_dofadr[mj.mj_name2id(m.arena.model, 3, 'b|root')];
+          v[at] = 6 * (p.x - q.x); v[at + 1] = 6 * (p.y - q.y);
+          m.step();
+        }
+        for (let i = 0; i < 50; i++) m.step();
+        return { outcome: m.arena.outcome, wear: [m.arena.wear(0, ''), m.arena.wear(1, '')], q: Array.from(m.arena.data.qpos as Float64Array) };
+      };
+      const used = make(), first = run(used);
+      expect(first.outcome).toMatchObject({ reason: 'destroyed' });
+      expect(run(used)).toEqual(first);
+      expect(run(make())).toEqual(first);
     });
   });
 

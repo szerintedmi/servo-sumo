@@ -41,4 +41,6 @@ export const drum = (volume = .7) => { tone('sine', 150, 52, volume, .5); hiss(3
 export const bump = (force: number) => { tone('sine', 190 - 70 * force, 60, .12 + .4 * force, .16); hiss(900, .06 + .2 * force, .07, .001); };
 /** A part snapping off: a dry crack and a clatter. */
 export const crack = () => { hiss(2600, .5, .09, .001); tone('square', 1500, 170, .16, .13); tone('triangle', 640, 410, .18, .3); };
+/** A robot giving up for good: a boom, metal grinding to a halt and steam. */
+export const wreck = () => { tone('sine', 110, 32, .75, .8); hiss(420, .5, .35, .002); tone('sawtooth', 240, 36, .16, 1); hiss(3400, .12, 1.7, .2); };
 export const cheer = (big: boolean) => { hiss(1100, big ? .3 : .14, big ? 3 : 1.6, .25); hiss(650, big ? .25 : .1, big ? 3.4 : 1.8, .35); };

@@ -9,14 +9,14 @@ import { CONTROL_DT, CONTROL_STEPS, DT, RULES, type Rules } from './rules.ts';
 export type Side = 0 | 1;
 /** Who stands opposite robot A: another robot, a crate to push, or nobody (movement drills chase `target` instead). */
 export type Opponent = { kind: 'robot'; design: Design } | { kind: 'crate'; mass: number } | { kind: 'none' };
-export interface Outcome { winner: Side | null; reason: 'ring-out' | 'time' | 'glitch'; time: number }
+export interface Outcome { winner: Side | null; reason: 'ring-out' | 'destroyed' | 'time' | 'glitch'; time: number }
 
 /** A part that fell off, with everything attached to it. */
 export interface Break { side: Side; path: string; time: number }
 
-/** One part that can break. `geoms` and `bodies` include everything attached to it; `touch` are its own contact sensors. */
+/** One part that can break, or the body (path ''), which only wears. `geoms` and `bodies` include everything attached to it; `touch` are its own contact sensors. */
 interface Piece { side: Side; path: string; tough: number; hurt: number; off: boolean; geoms: number[]; bodies: number[]; motors: number[]; touch: number[]; hit: number }
-interface Bot { /** Seconds into the current strike, for weapons that beat; 0 is ready. */ beat: number[]; off: boolean[]; intact: number; qpos: number; qvel: number; motors: Motor[]; ctrl: number; jq: number[]; jv: number[]; geoms: number[]; x: number; y: number; z: number; vx: number; vy: number; cos: number; sin: number; up: number }
+interface Bot { /** Seconds into the current strike, for weapons that beat; 0 is ready. */ beat: number[]; off: boolean[]; intact: number; /** Of the body: 0 as new, 1 destroyed. */ worn: number; qpos: number; qvel: number; motors: Motor[]; ctrl: number; jq: number[]; jv: number[]; geoms: number[]; x: number; y: number; z: number; vx: number; vy: number; cos: number; sin: number; up: number }
 const GEOM = 5, JOINT = 3, SPHERE = 2, CAPSULE = 3, CYLINDER = 5, BOX = 6;
 
 /** One physics world with a ring and up to two robots. Rendering, matches and training all drive this class. */
@@ -51,7 +51,7 @@ export class Arena {
       const body = model.jnt_bodyid[root] as number, start = ctrl;
       ctrl += r.motors.length;
       return {
-        beat: r.motors.map(() => 0), off: r.motors.map(() => false), intact: 1, qpos: model.jnt_qposadr[root], qvel: model.jnt_dofadr[root], motors: r.motors, ctrl: start,
+        beat: r.motors.map(() => 0), off: r.motors.map(() => false), intact: 1, worn: 0, qpos: model.jnt_qposadr[root], qvel: model.jnt_dofadr[root], motors: r.motors, ctrl: start,
         jq: r.motors.map(m => model.jnt_qposadr[joint(m.joint)]), jv: r.motors.map(m => model.jnt_dofadr[joint(m.joint)]),
         geoms: owner.flatMap((o, g) => (o === body ? [g] : [])),
         x: 0, y: 0, z: 0, vx: 0, vy: 0, cos: 1, sin: 0, up: 1,
@@ -64,11 +64,11 @@ export class Arena {
   private findPieces(designs: Design[], xml: RobotXml[]) {
     const names = Array.from({ length: this.model.ngeom }, (_, g) => this.geomName(g).split('|')), sensors = xml.flatMap(r => r.geoms);
     designs.forEach((d, i) => walk(d, (n, path) => {
-      if (!path) return;
+      if (!path && this.rules.bodyTough === null) return;
       const under = (p: string) => p === path || p.startsWith(`${path}.`), bot = this.bots[i];
       const geoms = names.flatMap(([s, p], g) => (s === 'ab'[i] && p !== undefined && under(p) ? [g] : []));
       this.pieces.push({
-        side: i as Side, path, tough: PARTS[n.type].tough[n.size], hurt: 0, off: false, geoms, bodies: [...new Set(geoms.filter(g => names[g][2] !== 'bracket').map(g => this.model.geom_bodyid[g] as number))],
+        side: i as Side, path, tough: PARTS[n.type].tough[n.size] * (path ? 1 : this.rules.bodyTough!), hurt: 0, off: false, geoms, bodies: [...new Set(geoms.filter(g => names[g][2] !== 'bracket').map(g => this.model.geom_bodyid[g] as number))],
         motors: bot.motors.flatMap((m, k) => (under(m.id.slice(0, m.id.lastIndexOf('.'))) ? [k] : [])),
         touch: sensors.flatMap((g, k) => (g.startsWith(`${'ab'[i]}|${path}|`) ? [3 * k] : [])),
         hit: PARTS[n.type].hit ?? 1,
@@ -76,7 +76,7 @@ export class Arena {
     }));
   }
 
-  /** How worn a part is: 0 as new, 1 broken off. */
+  /** How worn a part is: 0 as new, 1 broken off. The body's path is ''. */
   wear(side: Side, path: string): number {
     const p = this.pieces.find(x => x.side === side && x.path === path);
     return !p ? 0 : p.off ? 1 : Math.min(1, p.hurt / p.tough);
@@ -88,12 +88,24 @@ export class Arena {
     const weapons = this.pieces.filter(p => p.hit > 1 && !p.off).map(p => ({ p, f: force(p) })).filter(w => w.f > limit);
     for (const p of this.pieces) {
       const f = p.off ? 0 : force(p);
-      if (f <= limit) continue;
+      // Once it is decided bodies take no more, or a winner could still fall apart.
+      if (f <= limit || (!p.path && this.outcome)) continue;
       // Both sides of a touch feel the same force, which tells what a weapon struck.
       const by = weapons.find(w => w.p.side !== p.side && Math.abs(w.f - f) < 1e-6 * f);
       p.hurt += (f - limit) * DT * (by ? by.p.hit : 1);
     }
-    for (const p of this.pieces) if (!p.off && p.hurt >= p.tough) this.snap(p);
+    for (const p of this.pieces) if (p.path && !p.off && p.hurt >= p.tough) this.snap(p);
+  }
+  /** A worn body weakens all motors that are left, and a destroyed one lets them go limp. */
+  private weaken() {
+    const force = this.model.actuator_forcerange, full = this.whole.force;
+    this.bots.forEach((bot, i) => {
+      const worn = this.wear(i as Side, '');
+      if (worn === bot.worn) return;
+      bot.worn = worn;
+      const left = worn < 1 ? 1 - this.rules.bodyLoss * worn : 0;
+      bot.off.forEach((off, k) => { if (!off) for (let j = 2 * (bot.ctrl + k), end = j + 2; j < end; j++) force[j] = left * full[j]; });
+    });
   }
   /** Takes a part and all it carries out of the physics: no weight, no contact, no motor. */
   private snap(p: Piece) {
@@ -107,13 +119,14 @@ export class Arena {
     this.breaks.push({ side: p.side, path: p.path, time: this.time });
   }
   private mend() {
-    if (this.breaks.length) {
+    // Not `b.worn`: after a glitch it can be NaN.
+    if (this.breaks.length || this.bots.some(b => b.worn !== 0)) {
       const m = this.model, w = this.whole;
       m.body_mass.set(w.mass); m.body_inertia.set(w.inertia); m.geom_contype.set(w.contype); m.geom_conaffinity.set(w.conaffinity); m.actuator_forcerange.set(w.force);
     }
     this.breaks = [];
     for (const p of this.pieces) { p.hurt = 0; p.off = false; }
-    for (const b of this.bots) { b.off.fill(false); b.beat.fill(0); b.intact = 1; }
+    for (const b of this.bots) { b.off.fill(false); b.beat.fill(0); b.intact = 1; b.worn = 0; }
   }
 
   dispose() { this.data.delete(); this.model.delete(); }
@@ -201,6 +214,8 @@ export class Arena {
     for (const s of [Math.sin(p.phase), Math.cos(p.phase)]) { out[k++] = s * rx / dist; out[k++] = s * ry / dist; }
     // How much of each robot's drive is gone.
     out[k++] = 1 - b.intact; out[k++] = o ? 1 - o.intact : 0;
+    // How worn each body is.
+    out[k++] = b.worn; out[k++] = o ? o.worn : 0;
     if (k !== BASE_OBS) throw new Error('observation layout mismatch');
     for (let m = 0; m < b.motors.length; m++) {
       const { kind, hi } = b.motors[m];
@@ -231,6 +246,7 @@ export class Arena {
       });
     });
     for (let i = 0; i < CONTROL_STEPS; i++) { mj.mj_step(model, data); if (this.pieces.length) this.feel(); }
+    this.weaken();
     this.time += CONTROL_DT;
     this.sense();
     if (!this.outcome) this.outcome = this.judge();
@@ -240,6 +256,9 @@ export class Arena {
     const time = this.time, R = this.radius(), [a, b] = this.bots, rad = (t: Bot) => Math.hypot(t.x, t.y);
     const broken = this.bots.map(t => !Number.isFinite(t.x + t.y + t.z) || t.z > 3);
     if (broken.some(Boolean)) return { winner: null, reason: 'glitch', time };
+    // Before ring-outs: a body falls apart during the step, while who is outside is only looked at when it ends.
+    const wrecked = this.bots.map(t => t.worn >= 1);
+    if (wrecked[0] || wrecked[1]) return { winner: wrecked[0] && wrecked[1] ? null : wrecked[0] ? 1 : 0, reason: 'destroyed', time };
     const out = this.bots.map(t => rad(t) > R || t.z < 0);
     if (out[0] && out[1]) return { winner: rad(a) === rad(b) ? null : rad(a) < rad(b) ? 0 : 1, reason: 'ring-out', time };
     if (out[0] || out[1]) return { winner: out[0] ? 1 : 0, reason: 'ring-out', time };

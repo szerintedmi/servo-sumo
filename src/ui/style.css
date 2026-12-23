@@ -244,6 +244,10 @@ input.time:disabled { opacity: .4; cursor: not-allowed; }
 .clock { font: 400 1.9rem/1 var(--display); font-variant-numeric: tabular-nums; }
 .side { display: grid; justify-items: start; gap: .35rem; min-width: 0; }
 .side:last-child { justify-items: end; }
+.hull { display: flex; align-items: center; gap: .5rem; padding: .1rem .6rem .15rem; background: var(--paper); font-weight: 700; line-height: 1.3; border-radius: 3px; }
+.hull .bar { width: clamp(3.5rem, 11vw, 9rem); height: .7rem; background: var(--sky); border-radius: 2px; overflow: hidden; }
+.hull i { display: block; height: 100%; background: var(--good); }
+.hull .low i { background: var(--red); }
 .lost { padding: .1rem .6rem .15rem; background: var(--paper); font-weight: 700; line-height: 1.3; border-radius: 3px; }
 .lost:empty { padding: 0; }
 .plate { max-width: 100%; padding: .45rem 1rem .55rem; background: var(--paint); color: #fff; font: 400 clamp(1rem, 2.4vw, 1.6rem)/1.15 var(--display); overflow-wrap: anywhere; border-radius: 6px 0 5px; }
@@ -316,4 +320,4 @@ input.time:disabled { opacity: .4; cursor: not-allowed; }
   .bout .stage { height: 62dvh; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; } }
-@media (forced-colors: active) { .seg input:checked + span, .tree button[aria-pressed='true'], .parts button[aria-pressed='true'] { forced-color-adjust: none; } .meter i { background: Highlight; } }
+@media (forced-colors: active) { .seg input:checked + span, .tree button[aria-pressed='true'], .parts button[aria-pressed='true'] { forced-color-adjust: none; } .meter i, .hull i { background: Highlight; } }

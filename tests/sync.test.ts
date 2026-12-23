@@ -10,13 +10,13 @@ const status = (s: number) => Object.assign(new Error(`status ${s}`), { status: 
 
 /** The server's side of the garage, and whether it can be reached. */
 class Server implements Remote {
-  online = true; player: Owner | null = null; full = false; n = 0; /** Loses the answer to the next upload. */ lose = false; /** Something that happens just before a deletion arrives. */ before?: () => void; broken = '';
+  online = true; player: Owner | null = null; full = false; n = 0; /** Loses the answer to the next upload. */ lose = false; /** Something that happens just before a deletion arrives. */ before?: () => void; broken = ''; gone = new Set<string>();
   robots = new Map<string, { name: string; design: typeof design; brain: ReturnType<typeof brainOf> | null; rev: string; createdAt: number }>();
   training: { robot: string; round: number; of: number } | null = null;
   private reach() { if (!this.online) throw new Error('offline'); }
   /** What an agent or another browser does. */
   set(id: string, name: string, brain = brainOf(1), d = design) { this.robots.set(id, { name, design: d, brain, rev: `v${++this.n}`, createdAt: this.n }); }
-  async list() { this.reach(); return { player: this.player, robots: this.player ? [...this.robots].map(([id, r]) => ({ id, rev: r.rev })) : [], training: this.training }; }
+  async list(left?: string) { this.reach(); return { ...(left && { gone: this.gone.has(left) }), player: this.player, robots: this.player ? [...this.robots].map(([id, r]) => ({ id, rev: r.rev })) : [], training: this.training }; }
   async get(id: string) { this.reach(); if (this.broken === id) throw new Error('broken'); const r = this.robots.get(id); if (!r) throw status(404); return structuredClone(r); }
   async put(id: string, robot: string, base: string | null) {
     this.reach();
@@ -93,6 +93,8 @@ describe('deleting', () => {
     const r = await make('Bot');
     server.set(r.id, 'Bot', brainOf(9));
     await expect(store.remove(r.id, r)).rejects.toThrow(Elsewhere);
+    server.set(r.id, 'Renamed', brainOf(9));
+    await expect(store.remove(r.id, { ...r, brain: brainOf(9) })).rejects.toThrow(Elsewhere);
     const now = (await store.robot(r.id))!;
     server.before = () => { server.before = undefined; server.set(r.id, 'Bot', brainOf(10)); };
     await expect(store.remove(r.id, now)).rejects.toThrow(Elsewhere);
@@ -203,8 +205,35 @@ describe('who is playing', () => {
   test('the garage stays even if the answer to the deletion got lost', async () => {
     server.player = { id: 'acc', guest: false };
     await make('Bot');
-    await expect(store.release(async () => { server.player = null; server.robots.clear(); throw new Error('lost'); })).rejects.toThrow('lost');
+    await expect(store.release(async () => { server.player = null; server.robots.clear(); server.gone.add('acc'); throw new Error('lost'); })).rejects.toThrow('lost');
     expect(await names()).toEqual(['Bot']);
+  });
+  test.each([{ id: 'other', guest: false }, null])('an account that was not deleted after all keeps its robots to itself, with %o playing next', async next => {
+    const acc = { id: 'acc', guest: false };
+    server.player = acc;
+    const r = await make('Private'), theirs = new Map(server.robots);
+    await expect(store.release(async () => { throw new Error('never arrived'); })).rejects.toThrow();
+    server.player = next; server.robots.clear();
+    expect(await names()).toEqual([]);
+    server.player = { id: 'third', guest: true };
+    expect(await names()).toEqual([]);
+    expect(server.robots.size).toBe(0);
+    server.player = acc; server.robots = theirs;
+    expect((await store.robots()).map(x => x.id)).toEqual([r.id]);
+  });
+  test('work on a robot never ends up with someone who signed in meanwhile', async () => {
+    server.player = { id: 'acc', guest: false };
+    const r = await make('Private');
+    server.set(r.id, 'Private', brainOf(9));
+    const why = await store.update(r.id, { brain: brainOf(5) }, r).catch(e => e);
+    expect(why).toBeInstanceOf(Elsewhere);
+    server.player = { id: 'other', guest: false }; server.robots.clear();
+    // Not a deletion, which would offer to save a copy.
+    const no = await store.update(r.id, { brain: brainOf(5) }, r).catch(e => e);
+    expect(no).not.toBeInstanceOf(Elsewhere); expect(no.message).toMatch(/Someone else is playing/);
+    await expect(store.remove(r.id, r)).rejects.toThrow(/Someone else/);
+    await expect(store.create(r, why.owner)).rejects.toThrow(/Someone else/);
+    expect(server.robots.size).toBe(0);
   });
   test('after signing out nothing of the account shows, even without a connection', async () => {
     server.player = { id: 'acc', guest: false };

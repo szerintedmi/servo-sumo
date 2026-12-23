@@ -637,11 +637,14 @@ describe('agents at /mcp', () => {
     v.shows = w.id();
     expect((await v.json('DELETE', '/api/garage/web-1', { base: null })).status).toBe(412);
     v.shows = null;
-    // The account goes only if the page has everything.
+    // The account goes only if the page has everything. If the answer gets lost, the page can ask.
+    const gone = async (id: string) => (await w.json('GET', `/api/garage?left=${id}`)).body.gone, me = v.id();
+    expect(await gone(me)).toBe(false);
     const safe = Object.fromEntries((await list()).robots.map((r: any) => [r.id, r.rev]));
     await tool(key, 'rename', { name: 'Weber', to: 'Late' });
     expect((await v.json('DELETE', '/api/me', { garage: safe })).status).toBe(409);
     expect((await v.json('DELETE', '/api/me', { garage: { ...safe, 'web-1': (await read('web-1')).rev } })).status).toBe(200);
+    expect(await gone(me)).toBe(true);
   }, 20_000);
   /** A robot and a training that waits. Skips the tool's short wait for an open page. */
   async function waiting(key: string, name = 'Bot') {

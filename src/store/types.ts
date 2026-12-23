@@ -39,18 +39,19 @@ export interface MatchRecord {
 export interface ReplayData { fighters: [Fighter, Fighter]; rules: Rules }
 export type RobotPatch = Partial<Pick<RobotRecord, 'name' | 'design' | 'brain'>>;
 
-/** The robot was changed or deleted by an agent or in another window meanwhile, or is being trained by an agent. Nothing was saved. */
-export class Elsewhere extends Error {}
+/** The robot was changed or deleted by an agent or in another window meanwhile, or is being trained by an agent. Nothing was saved. `owner`: whose garage it is in. */
+export class Elsewhere extends Error { owner: string | null; constructor(message: string, owner: string | null) { super(message); this.owner = owner; } }
 
 /** The player's garage, and the house robots. Fights and ratings live on the server: see `ui/online.ts`. */
 export interface RobotStore {
   robots(): Promise<RobotRecord[]>;
   robot(id: string): Promise<RobotRecord | null>;
-  create(r: Pick<RobotRecord, 'name' | 'design' | 'brain'>): Promise<RobotRecord>;
+  /** `owner`: whose garage it is meant for, null for nobody's yet. Refuses if someone else is playing by now. */
+  create(r: Pick<RobotRecord, 'name' | 'design' | 'brain'>, owner?: string | null): Promise<RobotRecord>;
   /** Changes only the given fields. `was`: what the change was made from. Throws `Elsewhere` if the robot is no longer like that. */
   update(id: string, patch: RobotPatch, was?: Pick<RobotRecord, 'design' | 'brain'>): Promise<RobotRecord>;
   /** `was`: what the player saw when they chose to delete it. Throws `Elsewhere` if it is no longer like that. */
-  remove(id: string, was: Pick<RobotRecord, 'design' | 'brain'>): Promise<void>;
+  remove(id: string, was: Pick<RobotRecord, 'name' | 'design' | 'brain'>): Promise<void>;
   /** Stops an agent's training. */
   stop(id: string): Promise<void>;
   /** The player signed out. Their robots wait here, out of sight, until they are back. */

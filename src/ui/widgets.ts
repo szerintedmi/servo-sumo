@@ -1,5 +1,5 @@
 import { type Elsewhere, type RobotRecord, store } from '../store/index.ts';
-import { ask, h, toast } from './dom.ts';
+import { ask, h, message, toast } from './dom.ts';
 import type { OnlineRobot } from './online.ts';
 import { copyName } from '../store/transfer.ts';
 import { portrait } from './portrait.ts';
@@ -59,7 +59,9 @@ export const locked = (r: RobotRecord) => new Error(`Your agent is training ${r.
 /** The robot can't be saved because of what happened elsewhere. Offers to keep this work as another robot. Null if the player would rather not. */
 export async function copyInstead(why: Elsewhere, r: Pick<RobotRecord, 'name' | 'design' | 'brain'>): Promise<RobotRecord | null> {
   if (await ask('This robot can\'t be saved', h('p', {}, `${why.message} You can keep your work as a new robot.`), [{ value: '', label: 'Not now' }, { value: 'copy', label: 'Save as a copy', kind: 'main' }]) !== 'copy') return null;
-  const copy = await store.create({ ...r, name: copyName(r.name) });
+  let copy: RobotRecord;
+  // Someone else may have signed in while the question was open. The work is not theirs.
+  try { copy = await store.create({ ...r, name: copyName(r.name) }, why.owner); } catch (e) { toast(`Could not save. ${message(e)}`, true); return null; }
   toast(`${copy.name} is in your garage. It starts with a fresh rating.`);
   return copy;
 }

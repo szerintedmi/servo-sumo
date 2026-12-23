@@ -194,9 +194,8 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
     try {
       // Fit the saved brain, not a previously fitted one, so undoing an edit also brings its training back.
       const now = await store.robot(saved.id);
-      if (!now) throw new Elsewhere(`${saved.name} has been deleted elsewhere, by your agent or in another window.`);
       // If it was rebuilt elsewhere, that training belongs to the other build, and saving is about to be refused.
-      if (JSON.stringify(now.design) === JSON.stringify(saved.design)) brain = now.brain;
+      if (now && JSON.stringify(now.design) === JSON.stringify(saved.design)) brain = now.brain;
       const note = brain && brainNote(brain);
       saved = await store.update(saved.id, { design, brain: brain && refitBrain(brain, design) }, { design: saved.design, brain });
       history = [];

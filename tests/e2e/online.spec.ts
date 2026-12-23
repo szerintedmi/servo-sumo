@@ -133,6 +133,35 @@ test('a first fight does not go to a player who signed in from another tab meanw
   await expect(page.locator('.clock')).toBeVisible();
 });
 
+test('an agent\'s rename stops a deletion, and a switch of player keeps unsaved work out of the other garage', async ({ page }) => {
+  await own(page, 'Mine');
+  await fightAs(page, 'First');
+  await page.goto('/#/garage');
+  await page.getByRole('button', { name: 'More for Mine' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.evaluate(async () => {
+    const { player, robots: [{ id }] } = await (await fetch('/api/garage')).json(), { rev, ...r } = await (await fetch(`/api/garage/${id}`)).json();
+    await fetch(`/api/garage/${id}`, { method: 'PUT', headers: { 'x-player': player.id }, body: JSON.stringify({ base: rev, robot: { ...r, format: 'servo-sumo-robot', version: 1, name: 'Renamed' } }) });
+  });
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByText('Mine was not deleted.')).toBeVisible();
+  await page.getByRole('link', { name: 'Build Renamed' }).click();
+  await page.locator('[data-path="top"]').click();
+  await page.locator('[data-part="spinner"]').click();
+  // An account, unlike a guest, comes back to its robots. So the browser must take the first player for one.
+  await page.route('**/api/garage', async r => { const v = await (await r.fetch()).json(); if (v.player) v.player.guest = false; await r.fulfill({ json: v }); });
+  await page.evaluate(() => localStorage.setItem('servo-sumo-owner', JSON.stringify({ ...JSON.parse(localStorage.getItem('servo-sumo-owner')!), guest: false })));
+  await page.evaluate(async () => {
+    const { player } = await (await fetch('/api/me')).json();
+    await fetch('/api/me', { method: 'DELETE', headers: { 'x-player': player.id } });
+    await fetch('/api/guest', { method: 'POST', body: JSON.stringify({ name: 'Second' }) });
+  });
+  await page.getByRole('button', { name: 'Save robot' }).click();
+  await expect(page.getByText('Someone else is playing now')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await page.evaluate(async () => (await (await fetch('/api/garage')).json()).robots)).toEqual([]);
+});
+
 /** The providers themselves are tested with the server. This is what the page makes of the answers. */
 test('signing in, choosing a name, and signing out', { tag: '@drawn' }, async ({ page }) => {
   let player: { id: string; name: string; linked: string[] } | null = null;

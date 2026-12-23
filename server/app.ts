@@ -121,7 +121,11 @@ export function createApp({ db, ranked, physics, origin, keys, dist = 'dist', fe
       case 'GET board': return json(ranked.board(me?.id ?? null));
       case 'GET robots': return json(me ? ranked.mine(me.id) : []);
       // The page takes this as the truth about who is playing, too: its copy of the garage belongs to that player.
-      case 'GET garage': return json(me ? { player: { id: me.id, guest: !players.linked(me.id).length }, robots: garage.list(me.id), training: garage.now(me.id) } : { player: null, robots: [], training: null });
+      // `left`: a player whose deletion it asked for, without getting an answer. Only their own browser knows the id.
+      case 'GET garage': {
+        const left = new URL(req.url).searchParams.get('left'), gone = left === null ? {} : { gone: !players.exists(left) };
+        return json(me ? { ...gone, player: { id: me.id, guest: !players.linked(me.id).length }, robots: garage.list(me.id), training: garage.now(me.id) } : { ...gone, player: null, robots: [], training: null });
+      }
       case 'GET fights': return json(ranked.recent(new URL(req.url).searchParams.get('robot')));
     }
     if (path.length === 2) switch (route) {

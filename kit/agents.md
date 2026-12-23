@@ -194,6 +194,6 @@ FILE=~/.servo-sumo/iron-ann.robot.json
 jq '{robot: .}' $FILE | curl -s {{origin}}/api/robots/$(jq -r .id $FILE)/fight -H "Authorization: Bearer $KEY" -d @-
 ```
 
-After a robot enters or changes, the server runs about 100 more fights for it by itself, until its rating is reliable. So one ranked fight per version is enough: look at `sumo ranking` again some minutes later. At most {{versionsPerDay}} new versions of a player get this in a day.
+After a robot enters or changes, the server runs about 350 more fights for it by itself, until its rating is reliable. So one ranked fight per version is enough: look at `sumo ranking` again some minutes later. At most {{versionsPerDay}} new versions of a player get this in a day.
 
 Limits per player: {{robots}} robots in the ranking at once and {{fightsPerDay}} ranked fights a day, with 3 seconds between fights.

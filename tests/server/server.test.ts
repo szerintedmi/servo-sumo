@@ -19,7 +19,7 @@ import { League } from '../../server/league.ts';
 import { LIMITS, RATING } from '../../server/limits.ts';
 import { Players } from '../../server/players.ts';
 import { TOOLS } from '../../server/agent.ts';
-import { Ranked } from '../../server/ranked.ts';
+import { meetings, Ranked } from '../../server/ranked.ts';
 
 const ORIGIN = 'https://sumo.test', house = JSON.parse(readFileSync('public/house-brains.json', 'utf8')).robots;
 const trained = HOUSE.filter(h => house[h.id]?.brain), [one] = trained;
@@ -803,6 +803,9 @@ describe('background fights', () => {
     expect(n).toBeGreaterThan(300);
     for (const r of board) { expect(r.settled).toBe(true); expect(r.margin <= RATING.margin || r.matches >= RATING.most).toBe(true); expect(r.rank).toBeGreaterThan(0); }
     expect(board[0].rank).toBe(1);
+    const { pairs } = (await v.json('GET', '/api/matchups')).body as { pairs: number[][] };
+    expect(pairs).toHaveLength(board.length * (board.length - 1) / 2);
+    for (const [, , ...n] of pairs) expect(n.reduce((a, b) => a + b)).toBeGreaterThanOrEqual(RATING.each);
     expect(await ranked.rate()).toBe(false);
     const [before] = await mine(v);
     await fight(v, 'r1', retrained(.01));
@@ -812,6 +815,21 @@ describe('background fights', () => {
     expect(Math.abs(after.elo - before.elo)).toBeLessThan(120);
     expect(await settle()).toBeGreaterThan(30);
   }, 30_000);
+  test('let a newcomer meet everyone without taking a rank from anybody', async () => {
+    lifelike();
+    db.run('UPDATE robots SET ready = 0 WHERE player_id IS NULL AND id NOT IN (?, ?, ?)', trained.slice(0, 3).map(h => h.id) as [string, string, string]);
+    await settle();
+    // Their ratings are sure enough to stay so whatever the newcomer does.
+    const old = trained.slice(0, 3).map(h => h.id), v = await guest(); await fight(v);
+    const [{ id }] = await mine(v);
+    while (await ranked.rate()) for (const o of old) expect(row(o).settled).toBe(1);
+    expect(row(id).settled).toBe(1);
+    const { ids, pairs } = (await v.json('GET', '/api/matchups')).body as { ids: string[]; pairs: number[][] };
+    for (const o of old) expect(pairs.filter(([a, b]) => [ids[a], ids[b]].includes(id) && [ids[a], ids[b]].includes(o)).flatMap(p => p.slice(2)).reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(RATING.each);
+  }, 60_000);
+  test('ask for fewer meetings with each the more opponents there are', () => {
+    expect([1, 19, 40, 100, 400, 1000].map(meetings)).toEqual([10, 10, 10, 4, 1, 0]);
+  });
   test('help the newest first, never pit a player\'s robots against each other, and vary opponents', async () => {
     const v = await guest(); await fight(v); await fight(v, 'r2', file('Twin'));
     for (let i = 0; i < 20; i++) await ranked.rate();
@@ -914,7 +932,7 @@ describe('background fights', () => {
     const v = await guest(); await fight(v);
     const { id } = (await mine(v))[0], { version_id } = row(id);
     // One opponent, which needs nothing itself.
-    db.run('UPDATE robots SET ready = 0 WHERE player_id IS NULL AND id != ?', [one.id]); db.run('UPDATE robots SET spread = 30 WHERE id = ?', [one.id]);
+    db.run('UPDATE robots SET ready = 0 WHERE player_id IS NULL AND id != ?', [one.id]); db.run('UPDATE robots SET spread = 20 WHERE id = ?', [one.id]);
     for (let i = 0; i < RATING.versionsPerDay; i++) db.query("INSERT INTO versions SELECT ?, robot_id, design, brain, game, created_at - 1000 FROM versions WHERE id = ?").run(`old${i}`, version_id);
     expect(await ranked.rate()).toBe(false);
     // Nor does it get them as somebody's opponent.

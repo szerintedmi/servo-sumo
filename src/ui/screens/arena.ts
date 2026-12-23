@@ -84,7 +84,7 @@ export async function arenaScreen([mineId, foeId]: string[]): Promise<Screen> {
     const at = !o?.active ? 0 : o.settled ? 2 : 1, step = (i: number, sign: Parameters<typeof icon>[0], title: string, text: string, extra: Node | null = null) => h('li', { class: i < at ? 'done' : i === at ? 'on' : '', 'aria-current': i === at ? 'step' : null }, icon(i < at ? 'check' : sign), h('b', {}, title), h('span', {}, text), extra);
     return h('ol', { class: 'ladder', 'aria-label': 'How a robot gets its rank' },
       step(0, 'fight', 'You start one fight', 'It joins the leaderboard'),
-      step(1, 'repeat', 'It fights on by itself', at === 1 ? `${o!.matches} fights so far` : 'About 100 fights, no need to wait', at === 1 ? h('div', { class: 'bar' }, h('i', { style: `width:${Math.max(3, o!.progress * 100)}%` })) : null),
+      step(1, 'repeat', 'It fights on by itself', at === 1 ? `${o!.matches} fights so far` : 'About 350 fights, no need to wait', at === 1 ? h('div', { class: 'bar' }, h('i', { style: `width:${Math.max(3, o!.progress * 100)}%` })) : null),
       step(2, 'trophy', 'Rank established', at === 2 ? `Elo ${elo(o!.elo)}` : 'Until you train it again', o?.active ? h('a', { href: `#/robot/${encodeURIComponent(o.id)}` }, 'See its results') : null));
   }
 

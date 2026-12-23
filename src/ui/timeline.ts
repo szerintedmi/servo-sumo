@@ -21,6 +21,8 @@ export class Snapshots {
       this.list = this.list.filter((s, i, a) => i === 0 || i === a.length - 1 || s.round % this.every === 0);
     }
   }
+  /** Forgets everything, for another brain. */
+  restart() { this.list = []; this.every = 1; }
   /** Forgets everything after a round. */
   cut(round: number) { this.list = this.list.filter(s => s.round <= round); }
   /** Index of the snapshot closest to a round. */

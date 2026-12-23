@@ -1,16 +1,18 @@
 import { CylinderGeometry, Mesh, MeshStandardMaterial } from 'three';
 import { Arena } from '../../core/arena.ts';
 import { loadPhysics } from '../../core/physics.ts';
-import { Policy } from '../../core/policy.ts';
+import { type Brain, type Net, newBrain, Policy } from '../../core/policy.ts';
 import { CONTROL_DT, RULES } from '../../core/rules.ts';
+import { brainKind, sameNet, trained } from '../../core/brains.ts';
 import { AUTO_BASICS, type Drill, DRILL_ES, Trainer } from '../../core/training.ts';
 import { browserPool } from '../../workers/browser-pool.ts';
 import { Rng } from '../../core/rng.ts';
 import type { WorkerPool } from '../../workers/protocol.ts';
 import { Elsewhere, type RobotRecord, store } from '../../store/index.ts';
+import { BRAIN_NAME, brainPicker, retag } from '../brain.ts';
 import { ScoreChart } from '../chart.ts';
 import { ask, fill, h, message, segmented, toast } from '../dom.ts';
-import { fighter, fittedBrain, newSeed, PAINT, paintOf, paintPair, problems, untrainedNote } from '../robot-info.ts';
+import { fighter, fittedBrain, motorsOf, newSeed, PAINT, paintOf, paintPair, problems, untrainedNote } from '../robot-info.ts';
 import { go, type Screen } from '../screen.ts';
 import { type Snapshot, Snapshots } from '../timeline.ts';
 import { Dohyo, disposeTree, RobotMeshes, Stage } from '../stage.ts';
@@ -36,13 +38,17 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   const bad = problems(mj, robot.design), others = all.filter(r => r.id !== robot.id && !problems(mj, r.design).length);
   const trainedHouse = others.filter(r => r.owner === 'house' && r.brain);
   const partners = new Set((trainedHouse.length ? trainedHouse : others.filter(r => r.owner === 'house')).map(r => r.id));
-  let lesson: Lesson = robot.brain ? 'spar' : 'auto', effort = (localStorage.getItem(EFFORT_KEY) ?? 'normal') as Effort;
+  let lesson: Lesson = trained(robot.brain) ? 'spar' : 'auto', effort = (localStorage.getItem(EFFORT_KEY) ?? 'normal') as Effort;
   if (!(effort in WORKERS)) effort = 'normal';
 
   /** The brain being worked on. `gained` counts rounds that are not saved yet. */
   let work = fittedBrain(robot.design, robot.brain), gained = 0;
   /** Rounds behind the robot in total, and how many of them are saved. The chart and timeline count in these. */
   let total = work.generations, savedAt = total;
+  /** The brain chosen for the next training, and whether `work` is a new one that would replace what is saved. */
+  let choice: Net | undefined = work.net, over = false, saving = false;
+  /** The page itself changed the lesson from sparring to the basics, for a new brain. */
+  let nudged = false;
   const snaps = new Snapshots();
   let run: { stopped: boolean; pool: WorkerPool; trainer: Trainer | null; smooth: number; done: Promise<void> } | null = null, closed = false;
 
@@ -147,10 +153,35 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   }
 
   // ---- training
-  function start() {
+  /** Works on another brain from here on. */
+  function use(b: Brain, fresh: boolean) {
+    endDemo();
+    work = b; over = fresh; gained = 0; total = savedAt = b.generations; past = null;
+    picker.set(choice = b.net);
+    chart.restart(total); snaps.restart(); remember(work.theta); startDemo();
+    if (!fresh) unnudge();
+  }
+  const pickLesson = (l: Lesson) => lessons.querySelector<HTMLInputElement>(`input[value="${l}"]`)!.click();
+  /** The trained brain is back, and with it the lesson it was in. */
+  function unnudge() { if (nudged) pickLesson('spar'); nudged = false; }
+  const switching = () => !sameNet(choice, work.net);
+  /** Whether training can go ahead with the chosen brain. Starting over is asked first if there is training to lose. */
+  async function ready(): Promise<boolean> {
+    const want = picker.read();
+    if (!want) return false;
+    if (sameNet(want.net, work.net)) return true;
+    const kind = BRAIN_NAME[brainKind(want.net)].toLowerCase();
+    if ((gained || trained(work)) && await ask('Start over with another brain?', [h('p', {}, `A ${kind} brain can't take over what ${robot.name} has learned, so it starts from nothing.`),
+      h('p', {}, gained ? `${gained} new ${gained === 1 ? 'round is' : 'rounds are'} not saved and will be lost. ` : '', trained(robot.brain) ? `Its saved training is kept until you save the new training. Duplicate the robot in the garage to keep both.` : '')],
+      [{ value: '', label: 'Keep this brain' }, { value: 'ok', label: 'Start over', kind: 'main' }]) !== 'ok') { if (!closed) { picker.set(choice = work.net); unnudge(); render(); } return false; }
+    if (closed) return false;
+    use(newBrain(motorsOf(robot.design), newSeed(), true, want.net), true);
+    return true;
+  }
+  async function start() {
+    if (saving || needsPartner() || !await ready()) return;
     const plan: [Drill, number][] = lesson === 'auto' ? [['move', AUTO_BASICS], ['push', AUTO_BASICS], ['spar', Infinity]] : [[lesson, Infinity]];
     const sparring = chosen().map(fighter);
-    if (needsPartner()) return;
     let pool: WorkerPool;
     try { pool = browserPool(WORKERS[effort]); } catch (e) { toast(`Training could not start. ${message(e)}`, true); return; }
     const me: NonNullable<typeof run> = { stopped: false, pool, trainer: null, smooth: 0, done: Promise.resolve() };
@@ -163,7 +194,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
           await pool.setJob({ design: robot.design, motorIds: work.motors, net: work.net, drill, sparring: drill === 'spar' ? sparring : [] });
           if (me.stopped) break;
           liveDrill = drill; chart.startLesson(); if (!past) startDemo(); drawTimeline();
-          const t = me.trainer = new Trainer(pool, work, newSeed(), DRILL_ES[drill]), base = total;
+          const t = me.trainer = new Trainer(pool, work, newSeed(), { ...DRILL_ES[drill], ...(drill === 'spar' && { rivals: sparring.length }) }), base = total;
           while (!me.stopped && t.generation < limit) {
             const from = performance.now(), p = await t.step();
             me.smooth = p.generation === 1 ? p.score : .85 * me.smooth + .15 * p.score;
@@ -187,18 +218,21 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   async function stop() { const r = run; if (!r) return; r.stopped = true; r.pool.dispose(); await r.done; }
   async function keep(leaving = false) {
     await stop();
+    saving = true; render();
     try {
       robot = await store.update(robot.id, { brain: work }, robot);
-      toast(`Saved. ${robot.name} has trained for ${work.generations} rounds.`); renderPartners(); gained = 0; savedAt = total;
+      toast(`Saved. ${robot.name} has trained for ${work.generations} rounds.`); renderPartners(); gained = 0; savedAt = total; over = nudged = false;
+      retag(head, robot);
     } catch (e) {
       const copy = e instanceof Elsewhere ? await copyInstead(e, { name: robot.name, design: robot.design, brain: work }) : null;
       if (copy) { gained = 0; if (!leaving) go(`#/train/${copy.id}`); } else if (!(e instanceof Elsewhere)) toast(`Could not save. ${message(e)}`, true);
     }
-    render();
+    saving = false; render();
   }
   async function discard() {
     await stop();
-    work = fittedBrain(robot.design, robot.brain); gained = 0; total = savedAt;
+    if (over) { use(fittedBrain(robot.design, robot.brain), false); render(); return; }
+    work = fittedBrain(robot.design, robot.brain); gained = 0; total = savedAt; picker.set(choice = work.net);
     chart.cut(total); snaps.cut(total); past = null;
     remember(work.theta); startDemo(); render();
   }
@@ -206,6 +240,11 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
   // ---- controls
   const now = h('p', { class: 'now' }), counter = h('b', { class: 'count', 'data-testid': 'rounds' }), pace = h('span', { class: 'quiet' }), actions = h('div', { class: 'row' });
   const lessonBox = h('div', {}), partnerBox = h('fieldset', { class: 'partners' }), setup = h('fieldset', { class: 'plain' });
+  const picker = brainPicker(work.motors.length, work.net, net => {
+    choice = net;
+    // A brain that starts from nothing has to learn the basics first.
+    if (switching() && lesson === 'spar') { pickLesson('auto'); nudged = true; } else { if (!switching()) unnudge(); render(); }
+  });
   function status(drill: Drill, g: number, limit: number, secs: number | null) {
     now.textContent = lesson === 'auto' ? `Step ${['move', 'push', 'spar'].indexOf(drill) + 1} of 3: ${DRILL[drill].doing}${limit < Infinity ? `, round ${g} of ${limit}` : ', until you stop it'}` : `Now ${DRILL[drill].doing}`;
     counter.textContent = String(total);
@@ -222,7 +261,7 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     const list = partnersOnOffer();
     const box = (r: RobotRecord) => h('label', { class: 'check' }, h('input', {
       type: 'checkbox', value: r.id, checked: partners.has(r.id), onchange: (e: Event) => { if ((e.target as HTMLInputElement).checked) partners.add(r.id); else partners.delete(r.id); partnersChanged(); },
-    }), h('span', {}, r.name, h('small', {}, r.brain ? `${r.brain.generations} rounds` : 'untrained')));
+    }), h('span', {}, r.name, h('small', {}, r.brain ? `${r.brain.generations} rounds${r.brain.net ? `, ${BRAIN_NAME[brainKind(r.brain.net)].toLowerCase()} brain` : ''}` : 'untrained')));
     const set = (label: string, on: boolean) => h('button', { type: 'button', class: 'btn small', 'aria-label': `${label} partners`, onclick: () => {
       for (const r of list) if (on) partners.add(r.id); else partners.delete(r.id);
       for (const i of partnerBox.querySelectorAll<HTMLInputElement>('input')) i.checked = on;
@@ -236,36 +275,39 @@ export async function trainingScreen([id]: string[]): Promise<Screen> {
     partnersChanged();
   }
   function render() {
-    setup.disabled = !!run;
+    setup.disabled = !!run || saving;
     const alone = needsPartner();
     fill(actions, run
       ? h('button', { type: 'button', class: 'btn main', onclick: () => void stop() }, 'Stop training')
-      : h('button', { type: 'button', class: `btn ${gained ? '' : 'main'}`, disabled: alone, onclick: start }, gained ? 'Train more' : 'Start training'),
-      gained && !run ? [h('button', { type: 'button', class: 'btn main', onclick: () => void keep() }, 'Save training'), h('button', { type: 'button', class: 'btn', onclick: () => void discard() }, 'Discard')] : null,
+      : h('button', { type: 'button', class: `btn ${gained ? '' : 'main'}`, disabled: alone, onclick: () => void start() }, switching() && (gained || trained(work)) ? 'Start over with this brain' : gained ? 'Train more' : 'Start training'),
+      !run ? [gained ? h('button', { type: 'button', class: 'btn main', onclick: () => void keep() }, 'Save training') : null, gained || (over && robot.brain) ? h('button', { type: 'button', class: 'btn', onclick: () => void discard() }, over && robot.brain ? 'Back to the saved brain' : 'Discard') : null] : null,
       alone && !run ? h('p', { class: 'note' }, 'Choose at least one sparring partner first.') : null);
+    if (saving) for (const b of actions.querySelectorAll('button')) b.disabled = true;
     drawTimeline();
     if (run) return;
     counter.textContent = String(total);
-    now.textContent = gained ? `${gained} new ${gained === 1 ? 'round' : 'rounds'}, not saved yet` : work.generations ? 'All training is saved' : robot.outdated ? untrainedNote(robot)! : 'Not trained yet. It has only its instincts to go on.';
+    now.textContent = gained ? `${gained} new ${gained === 1 ? 'round' : 'rounds'}, not saved yet` : trained(work) ? 'All training is saved' : over && robot.brain ? 'A new brain, not trained yet. The saved one is untouched.' : robot.outdated ? untrainedNote(robot)! : 'Not trained yet. It has only its instincts to go on.';
     pace.textContent = '';
   }
-  lessonBox.append(segmented<Lesson>('Lesson', [
+  const lessons = segmented<Lesson>('Lesson', [
     { value: 'auto', label: 'Auto', hint: 'Moving, then pushing, then sparring. Best for a new robot.' },
     { value: 'move', label: 'Move', hint: 'Chase a mark around the ring.' },
     { value: 'push', label: 'Push', hint: 'Shove a heavy crate over the edge.' },
     { value: 'spar', label: 'Spar', hint: 'Fight real robots.' },
-  ], lesson, v => { lesson = v; liveDrill = v === 'auto' ? 'move' : v; past = null; renderPartners(); startDemo(); render(); }, 'cards'));
-  setup.append(lessonBox, partnerBox,
+  ], lesson, v => { lesson = v; nudged = false; liveDrill = v === 'auto' ? 'move' : v; past = null; renderPartners(); startDemo(); render(); }, 'cards');
+  lessonBox.append(lessons);
+  setup.append(lessonBox, picker.el, partnerBox,
     segmented<Effort>('Computer effort', [
       { value: 'quiet', label: 'Quiet' }, { value: 'normal', label: 'Normal' }, { value: 'full', label: 'Full' },
     ], effort, v => { effort = v; localStorage.setItem(EFFORT_KEY, v); }));
+  const head = robotHeader(robot, 'train');
   if (lesson !== 'auto') liveDrill = lesson;
   remember(work.theta);
   if (bad.length) stage.setActive(false); else { renderPartners(); applyView(); }
 
   return {
     title: `Train ${robot.name}`, nav: 'garage',
-    el: h('div', { class: 'page training' }, robotHeader(robot, 'train'),
+    el: h('div', { class: 'page training' }, head,
       bad.length ? h('div', { class: 'empty' }, h('h2', {}, 'Fix the robot before training it'), h('ul', {}, bad.map(b => h('li', {}, b))), h('a', { class: 'btn main', href: `#/build/${robot.id}` }, 'Open the workshop'))
         : h('div', { class: 'dojo' }, h('section', { class: 'setup' }, setup),
           h('div', { class: 'view' }, h('div', { class: 'screen' }, stage.el, viewOff, badge),

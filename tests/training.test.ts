@@ -99,3 +99,23 @@ describe('ties', () => {
     expect(Array.from((await run(n => Array.from({ length: n }, (_, i) => +(i === 0)))).theta)).not.toEqual(brain.theta);
   });
 });
+
+describe('sparring partners', () => {
+  const brain = { motors: [], theta: Array<number>(10).fill(0), version: 0, generations: 0 };
+  /** Who comes up in each round. */
+  async function rounds(rivals: number, episodes: number, n: number) {
+    const met: number[][] = [];
+    const t = new Trainer({ setJob: async () => {}, score: async (_t, _s, c, seeds) => { met.push(seeds.map(s => s % rivals)); return c.map(() => 0); } }, brain, 3, { pairs: 1, episodes, rivals });
+    for (let i = 0; i < n; i++) await t.step();
+    return met;
+  }
+  it('are all different within a round, and get equally many turns', async () => {
+    const met = await rounds(12, 5, 24), turns = Array.from({ length: 12 }, (_, i) => met.flat().filter(x => x === i).length);
+    for (const r of met) expect(new Set(r).size).toBe(5);
+    expect(turns).toEqual(Array(12).fill(10));
+  });
+  it('repeat evenly when there are fewer than fights in a round', async () => {
+    for (const r of await rounds(2, 5, 6)) expect(Math.abs(r.filter(x => x).length - 2.5)).toBeLessThanOrEqual(1.5);
+    expect((await rounds(1, 3, 1))[0]).toEqual([0, 0, 0]);
+  });
+});

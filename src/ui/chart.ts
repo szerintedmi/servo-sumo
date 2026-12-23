@@ -35,6 +35,8 @@ export class ScoreChart {
   startLesson() { this.lesson++; }
   push(round: number, drill: Drill, score: number, avg: number) { this.pts.push({ round, drill, score, avg, lesson: this.lesson }); }
   cut(round: number) { this.pts = this.pts.filter(p => p.round <= round); this.hover = null; }
+  /** For another brain, which has nothing to do with the scores so far. */
+  restart(first: number) { this.first = first; this.pts = []; this.hover = null; }
   /** Rounds that can be played back, and the one being watched if it isn't the newest. */
   show(marks: number[], at: number | null) { this.marks = marks; this.at = at; this.draw(); }
   dispose() { this.watch.disconnect(); }

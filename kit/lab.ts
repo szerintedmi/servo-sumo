@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import houseFile from '../public/house-brains.json' with { type: 'json' };
 import { Arena } from '../src/core/arena.ts';
+import { brainKind, type Preset } from '../src/core/brains.ts';
 import { type Design, designStats, validateDesign } from '../src/core/design.ts';
 import { HOUSE } from '../src/core/house.ts';
 import { type Fighter, Match } from '../src/core/match.ts';
@@ -129,9 +130,9 @@ export class Lab {
   }
   private async describe(r: Robot | Own, path?: string) {
     const s = designStats(r.design), ids = motors(r.design).map(m => m.id), net = r.brain?.net ?? STANDARD_NET;
-    return { name: r.name, ...('id' in r && { id: r.id }), cost: `${s.cost} of ${RULES.budget}`, ...await this.problems(r.design), parts: s.parts, motors: ids, net, weights: paramCount(ids.length, net), rounds_trained: r.brain?.generations ?? 0, ...(path && { file: path }) };
+    return { name: r.name, ...('id' in r && { id: r.id }), cost: `${s.cost} of ${RULES.budget}`, ...await this.problems(r.design), parts: s.parts, motors: ids, brain: brainKind(net), net, weights: paramCount(ids.length, net), rounds_trained: r.brain?.generations ?? 0, ...(path && { file: path }) };
   }
-  async build(a: { name: string; design?: unknown; like?: string; fresh?: boolean; net?: Partial<Net> }) {
+  async build(a: { name: string; design?: unknown; like?: string; fresh?: boolean; brain?: Preset; net?: Partial<Net> }) {
     const { r, path } = this.lock.run(() => this.make(a));
     return this.describe(r, path);
   }
@@ -154,7 +155,7 @@ export class Lab {
       const { robots, links } = await this.online.mine();
       ranked = robots; rankedId = id => ({ ranked_id: robots.find(r => r.source === (links[id] ?? id))?.id ?? null });
     } catch (e) { ranked = (e as Error).message; }
-    return { garage: this.names().map(n => { try { const r = this.mine(n); return { name: r.name, id: r.id, ...rankedId(r.id), rounds_trained: r.brain?.generations ?? 0, cost: designStats(r.design).cost }; } catch (e) { return { name: n, problem: (e as Error).message }; } }), rivals: this.names('rivals').map(n => `rival/${n}`), house: HOUSE.map(h => `${h.id}: ${h.blurb}`), ranked };
+    return { garage: this.names().map(n => { try { const r = this.mine(n); return { name: r.name, id: r.id, ...rankedId(r.id), brain: brainKind(r.brain?.net), rounds_trained: r.brain?.generations ?? 0, cost: designStats(r.design).cost }; } catch (e) { return { name: n, problem: (e as Error).message }; } }), rivals: this.names('rivals').map(n => `rival/${n}`), house: HOUSE.map(h => `${h.id}: ${h.blurb}`), ranked };
   }
   async robot(name: string) { const r = this.find(name); return { ...await this.describe(r, existsSync(this.path(name)) ? this.path(name) : undefined), design: r.design }; }
   async import(file: string, name?: string) {

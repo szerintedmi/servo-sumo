@@ -39,7 +39,7 @@ With earlier brains, the stronger spinner and the second body trial (56, 70, 84)
 **Training for lost parts was tried and kept out.** Practice with damage and mixed-in movement drills made robots with a part
 missing move far better, at 10 to 12 cm/s instead of 4, but they won no more fights. Separate brains for whole and damaged
 robots won fewer. A bigger brain (32, 32) was only tried on movement, for 200 rounds: 15 cm/s against 19 for the standard one,
-both still improving. It has not been tested in full training or for longer.
+both still improving. For fights see *Brain size* below.
 
 ## Room for parts
 
@@ -145,6 +145,26 @@ This was measured before the spinner's bonus went from 12 to 9, and not again si
   the game.
 - **Luck matters.** The same build went from 97% to 66% with only the training seed changed. Judge parts by averages over
   many builds, never by one winner.
+
+## Brain size
+
+`scripts/brain-size.ts` trained new robots with 24 pairs a round and measured them in separate fights. Win rates of each run's
+best brain, averaged over two seeds. In mixed training they met 12 house robots, 8 different ones each round, for 2000 rounds:
+
+| Robot | Brain | The 12 it trained with | 4 it never met | Duel, same body |
+|---|---|---:|---:|---:|
+| Crab, 8 motors | 16 | 57% | 58% | 21% |
+| Crab | 32, 32 | 72% | 69% | 79% |
+| Shovel, 4 motors | 16 | 58% | 26% | 41% |
+| Shovel | 32, 32 | 57% | 26% | 59% |
+
+- **Big helped Crab with both seeds, and Shovel not at all.** It may be the number of motors, but two robots don't prove that.
+- **Big was ahead from about round 200 on.** It gained little after 1000. The standard brain mostly levelled off by 600.
+- **The game advises 2000 rounds for bigger brains to be safe.** That is how long these ran. Other robots may need them more than Crab did.
+- **Not compared yet:** a brain without hidden layers, memory, random search (ARS), and equal time instead of equal rounds. Rounds took
+  about as long with either brain. An older test found that memory did not help.
+- **Sparring with only three rivals teaches tricks for those three.** After 1000 rounds Crab won 13 to 56% against them, and only
+  16 to 23% against everyone else, with either brain. There the standard brain learned faster.
 
 ## Watch next
 

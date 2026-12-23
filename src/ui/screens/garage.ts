@@ -1,3 +1,4 @@
+import { trained } from '../../core/brains.ts';
 import type { Design } from '../../core/design.ts';
 import { loadPhysics } from '../../core/physics.ts';
 import { type RobotRecord, store } from '../../store/index.ts';
@@ -53,7 +54,7 @@ export async function garageScreen(): Promise<Screen> {
     const link = (page: string, label: string, cls = '') => h('a', { class: `btn ${cls}`, href: `#/${page}/${r.id}`, 'aria-label': `${label} ${r.name}` }, label);
     return banner(r, {
       rated: ranks?.of(r), note: r.training ? `Your agent is training it: round ${r.training.round} of ${r.training.of}. Until that ends it can't be changed here.` : r.held ? `Its latest state is only in this browser. ${r.held}` : bad.length ? `Can't fight yet: ${bad[0]}` : untrainedNote(r),
-      body: [h('div', { class: 'row' }, r.training ? h('button', { type: 'button', class: 'btn', 'aria-label': `Stop training ${r.name}`, onclick: () => void stop(r) }, 'Stop training') : [link('build', 'Build', bad.length ? 'main' : ''), link('train', 'Train', !bad.length && !r.brain ? 'main' : '')], link('arena', 'Fight', !bad.length && r.brain ? 'main' : ''), more), menu],
+      body: [h('div', { class: 'row' }, r.training ? h('button', { type: 'button', class: 'btn', 'aria-label': `Stop training ${r.name}`, onclick: () => void stop(r) }, 'Stop training') : [link('build', 'Build', bad.length ? 'main' : ''), link('train', 'Train', !bad.length && !trained(r.brain) ? 'main' : '')], link('arena', 'Fight', !bad.length && trained(r.brain) ? 'main' : ''), more), menu],
     });
   }
 

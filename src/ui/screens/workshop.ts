@@ -7,6 +7,7 @@ import type { Brain } from '../../core/policy.ts';
 import { RULES } from '../../core/rules.ts';
 import { Elsewhere, store } from '../../store/index.ts';
 import { refitBrain } from '../../store/transfer.ts';
+import { retag } from '../brain.ts';
 import { ask, fill, h, message, segmented, toast } from '../dom.ts';
 import { heading } from '../portrait.ts';
 import { massProblem, motorsOf, PAINT, paintOf, SIZE_NAME, slotName, toughness, untrainedNote } from '../robot-info.ts';
@@ -198,7 +199,7 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
       if (now && JSON.stringify(now.design) === JSON.stringify(saved.design)) brain = now.brain;
       const note = brain && brainNote(brain);
       saved = await store.update(saved.id, { design, brain: brain && refitBrain(brain, design) }, { design: saved.design, brain, player: saved.player });
-      history = [];
+      history = []; retag(head, saved);
       toast(`Saved ${saved.name}.${note ? ` ${note}` : ''}`);
     } catch (e) {
       try {
@@ -211,9 +212,10 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
   render();
   const mirrorBox = h('input', { type: 'checkbox', checked: true, onchange: () => { mirror = mirrorBox.checked; render(); } });
 
+  const head = robotHeader(robot, 'build', h('div', { class: 'row' }, undo, save));
   return {
     title: `Build ${robot.name}`, nav: 'garage',
-    el: h('div', { class: 'page workshop' }, robotHeader(robot, 'build', h('div', { class: 'row' }, undo, save)),
+    el: h('div', { class: 'page workshop' }, head,
       h('div', { class: 'bench' },
         h('section', { class: 'list' }, h('h2', {}, 'Parts'), h('label', { class: 'check' }, mirrorBox, 'Mirror left and right'), tree),
         h('div', { class: 'view' }, stage.el, h('div', { class: 'under' }, meters, verdict)),

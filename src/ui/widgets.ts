@@ -2,6 +2,7 @@ import { type Elsewhere, type RobotRecord, store } from '../store/index.ts';
 import { ask, h, message, toast } from './dom.ts';
 import type { OnlineRobot } from './online.ts';
 import { copyName } from '../store/transfer.ts';
+import { brainTag } from './brain.ts';
 import { portrait } from './portrait.ts';
 import { PAINT, paintOf, rating, record } from './robot-info.ts';
 
@@ -40,7 +41,8 @@ export function banner(r: RobotRecord, opts: { paint?: string; level?: 'h2' | 'h
       h('dl', { class: 'facts' },
         h('div', {}, h('dt', {}, 'Elo'), h('dd', { class: 'elo' }, opts.rated ? rating(opts.rated) : 'None yet')),
         h('div', {}, h('dt', {}, 'Record'), h('dd', opts.rated ? { title: record(opts.rated) } : {}, opts.rated ? wld(opts.rated) : 'None yet')),
-        h('div', {}, h('dt', {}, 'Training'), h('dd', {}, r.brain ? `${r.brain.generations} rounds` : 'None yet'))),
+        h('div', {}, h('dt', {}, 'Training'), h('dd', {}, r.brain ? `${r.brain.generations} rounds` : 'None yet')),
+        r.unusable ? null : h('div', {}, h('dt', {}, 'Brain'), h('dd', {}, brainTag(r.name, r.design, r.brain ? r.brain.net : opts.rated?.net)))),
       opts.note ? h('p', { class: 'note' }, opts.note) : null,
       opts.body));
 }
@@ -49,7 +51,7 @@ export function banner(r: RobotRecord, opts: { paint?: string; level?: 'h2' | 'h
 export function robotHeader(r: RobotRecord, tab: 'build' | 'train', extra?: Node): HTMLElement {
   const link = (id: string, label: string) => h('a', { href: `#/${id}/${encodeURIComponent(r.id)}`, 'aria-current': id === tab ? 'page' : null }, label);
   return h('div', { class: 'robot-head', style: `--paint:${PAINT[paintOf(r.id)]}` },
-    h('h1', {}, r.name), h('nav', { 'aria-label': `${r.name} pages` }, link('build', 'Build'), link('train', 'Train'), link('arena', 'Fight')), extra ?? null);
+    h('h1', {}, r.name), h('nav', { 'aria-label': `${r.name} pages` }, link('build', 'Build'), link('train', 'Train'), link('arena', 'Fight')), h('div', { class: 'brain-fact' }, 'Brain: ', brainTag(r.name, r.design, r.brain?.net)), extra ?? null);
 }
 export const wld = (r: OnlineRobot) => `${r.wins}-${r.losses}-${r.draws}`;
 export const unusable = () => new Error('This robot was built with parts from an older version of the game. You can still export or delete it in the garage.');

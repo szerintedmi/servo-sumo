@@ -380,9 +380,14 @@ describe('agents', () => {
   test('brains may have another shape, within limits', async () => {
     const { body: { key } } = await call('POST', '/api/agents', undefined, { name: 'Robo' }), ms = robotXml(one.design, 'a').motors;
     const put = (net: object, brain = newBrain(ms, 1, true, { hidden: [32, 32], activation: 'relu', memory: 4 })) => { rest(); return call('POST', '/api/robots/bot/fight', key, { robot: { ...file(), brain: { ...brain, version: 1, net: { ...brain.net, ...net } } } }); };
+    const blank = await call('POST', '/api/robots/bot/fight', key, { robot: { ...file(), brain: newBrain(ms, 1, true, { hidden: [32, 32], activation: 'tanh', memory: 0 }) } });
+    expect(blank).toMatchObject({ status: 400, body: { error: expect.stringMatching(/^Train this/) } });
     const { status, body } = await put({});
     expect(status).toBe(201);
     expect(body.data.fighters[0].brain.net).toEqual({ hidden: [32, 32], activation: 'relu', memory: 4 });
+    const { body: board } = await call('GET', '/api/board');
+    expect(board.find((r: any) => r.name === 'Bot').net).toEqual({ hidden: [32, 32], activation: 'relu', memory: 4 });
+    expect(board.find((r: any) => r.id === one.id).net).toBeNull();
     for (const [net, why] of [[{ hidden: [32] }, /wrong length/], [{ hidden: [1e9] }, /hidden/], [{ hidden: 'x' }, /hidden/], [{ hidden: [128, 128] }, /limit/], [{ activation: 'sin' }, /activation/], [{ memory: -1 }, /memory/]] as const) {
       const r = await put(net);
       expect(r.status).toBe(400); expect(r.body.error).toMatch(why);
@@ -537,6 +542,12 @@ describe('agents at /mcp', () => {
     const v = await guest(), { access_token: key } = await connect(v);
     expect(await tool(key, 'build', { name: 'Iron Ann', like: one.id })).toMatchObject({ name: 'Iron Ann', problems: [] });
     expect((await tool(key, 'build', { name: one.name, like: one.id })).error).toMatch(/house robot/);
+    expect((await tool(key, 'build', { name: 'Thinker', like: one.id, brain: 'big' })).error).toMatch(/fresh/);
+    expect((await tool(key, 'build', { name: 'Thinker', like: one.id, fresh: true, brain: 'huge' })).error).toMatch(/one of: standard, big/);
+    expect(await tool(key, 'build', { name: 'Thinker', like: one.id, fresh: true, brain: 'big' })).toMatchObject({ brain: 'big', net: { hidden: [32, 32] }, weights: expect.any(Number), rounds_trained: 0 });
+    expect((await tool(key, 'robots')).garage).toMatchObject([{ brain: 'standard' }, { name: 'Thinker', brain: 'big' }]);
+    await tool(key, 'delete', { name: 'Thinker' });
+    expect((await tool(key, 'ranking'))[0]).toMatchObject({ brain: 'standard', net: { hidden: [16] } });
     const had = (await tool(key, 'robot', { name: 'iron ann' })).rounds_trained as number, t = await tool(key, 'train', { name: 'Iron Ann', rounds: 6, against: [one.id] });
     expect(t).toMatchObject({ state: 'waiting for a computer', robot: 'Iron Ann', of: 6 });
     const code = t.open.split('/').at(-1) as string;

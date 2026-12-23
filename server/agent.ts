@@ -1,9 +1,10 @@
+import { brainKind, trained as learned } from '../src/core/brains.ts';
 import { designStats, validateDesign } from '../src/core/design.ts';
 import { HOUSE } from '../src/core/house.ts';
 import { type Lesson, lessonPlan } from '../src/core/lessons.ts';
 import type { Fighter } from '../src/core/match.ts';
 import { robotXml } from '../src/core/mjcf.ts';
-import { adaptBrain, newBrain, STANDARD_NET } from '../src/core/policy.ts';
+import { adaptBrain, newBrain, paramCount, STANDARD_NET } from '../src/core/policy.ts';
 import { RULES } from '../src/core/rules.ts';
 import { assemble, type Plan } from '../src/store/build.ts';
 import { cleanName, exportRobot, slug } from '../src/store/transfer.ts';
@@ -20,7 +21,7 @@ const UUID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i, DAY = 86_400_000;
 const PATIENCE_MS = 40_000;
 const pause = (ms: number) => new Promise(ok => setTimeout(ok, ms));
 const motors = (r: Pick<Kept, 'design'>) => robotXml(r.design, 'a').motors;
-const trained = (r: Kept) => r.brain.generations > 0 || r.brain.version > 0;
+const trained = (r: Kept) => learned(r.brain);
 
 export interface Services { garage: Garage; ranked: Ranked; physics: Pick<Physics, 'fight' | 'weigh'>; origin: string; guide(): Promise<string>; /** The address of the command line package. */ kit(): Promise<string> }
 
@@ -63,7 +64,7 @@ export class Agent {
   }
   private async describe(r: Omit<Kept, 'id'> & { id: string }) {
     const s = designStats(r.design);
-    return { name: r.name, id: r.id, cost: `${s.cost} of ${RULES.budget}`, ...await this.problems(r), parts: s.parts, motors: motors(r).map(m => m.id), net: r.brain.net ?? STANDARD_NET, rounds_trained: r.brain.generations };
+    return { name: r.name, id: r.id, cost: `${s.cost} of ${RULES.budget}`, ...await this.problems(r), parts: s.parts, motors: motors(r).map(m => m.id), brain: brainKind(r.brain.net), net: r.brain.net ?? STANDARD_NET, weights: paramCount(motors(r).length, r.brain.net), rounds_trained: r.brain.generations };
   }
   private idle(r: Kept) { if (this.s.garage.busy(this.me.id) === r.id) throw new Problem(`${r.name} is in training. Stop that first.`); }
   private free(name: string, but?: string) {
@@ -97,7 +98,7 @@ export class Agent {
   robots() {
     const ranked = this.s.ranked.mine(this.me.id).filter(r => r.source !== null);
     return {
-      player: this.me.name, garage: this.s.garage.all(this.me.id).map(r => ({ name: r.name, id: r.id, ranked_id: ranked.find(x => x.source === r.id)?.id ?? null, rounds_trained: r.brain.generations, cost: designStats(r.design).cost })),
+      player: this.me.name, garage: this.s.garage.all(this.me.id).map(r => ({ name: r.name, id: r.id, ranked_id: ranked.find(x => x.source === r.id)?.id ?? null, brain: brainKind(r.brain.net), rounds_trained: r.brain.generations, cost: designStats(r.design).cost })),
       house: HOUSE.map(h => `${h.id}: ${h.blurb}`), ranked: ranked.map(r => this.view(r)),
     };
   }
@@ -172,7 +173,7 @@ export class Agent {
   }
 
   private view(r: ReturnType<Ranked['mine']>[number]) {
-    return { id: r.id, name: r.name, player: r.owner === 'house' ? 'house' : r.player, mine: r.owner === 'me', elo: Math.round(r.elo), margin: Math.round(r.margin), settled: r.settled, won: r.wins, lost: r.losses, drawn: r.draws, ...(!r.active && { note: 'Off the ranking until its next ranked fight.' }) };
+    return { id: r.id, name: r.name, player: r.owner === 'house' ? 'house' : r.player, mine: r.owner === 'me', elo: Math.round(r.elo), margin: Math.round(r.margin), settled: r.settled, won: r.wins, lost: r.losses, drawn: r.draws, brain: brainKind(r.net), net: r.net ?? STANDARD_NET, ...(!r.active && { note: 'Off the ranking until its next ranked fight.' }) };
   }
   async fight(ref: string, times = 1) {
     const r = this.s.garage.get(this.me.id, ref), from = Date.now(), out: object[] = [];

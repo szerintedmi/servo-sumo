@@ -4,6 +4,7 @@ import { COMMANDS } from '../kit/commands.ts';
 import { PARTS } from '../src/core/design.ts';
 import { HOUSE } from '../src/core/house.ts';
 import { robotXml } from '../src/core/mjcf.ts';
+import { BIG_ROUNDS, BRAINS } from '../src/core/brains.ts';
 import { BASE_OBS, NET_LIMITS, paramCount } from '../src/core/policy.ts';
 import { RULES } from '../src/core/rules.ts';
 import { exportRobot } from '../src/store/transfer.ts';
@@ -45,7 +46,7 @@ export class AgentKit {
       const kit = await this.address(), table = (head: string[], rows: (string | number)[][]) => [head, head.map(() => '---'), ...rows].map(r => `| ${r.join(' | ')} |`).join('\n');
       const zippy = HOUSE.find(h => h.id === 'zippy')!, robot = exportRobot({ name: 'My robot', design: zippy.design, brain: null } as RobotRecord), motors = robotXml(zippy.design, 'a').motors.map(m => m.id);
       const fill: Record<string, string> = {
-        origin: this.origin, kit, game: this.game, robot, motors: JSON.stringify(motors), weights: String(paramCount(motors.length)), weights_max: String(NET_LIMITS.weights), base: String(BASE_OBS), base_next: String(BASE_OBS + 1),
+        origin: this.origin, kit, game: this.game, robot, motors: JSON.stringify(motors), weights: String(paramCount(motors.length)), weights_max: String(NET_LIMITS.weights), standard_units: String(BRAINS.standard.hidden[0]), big_units: `two of ${BRAINS.big.hidden[0]}`, big_rounds: String(BIG_ROUNDS), base: String(BASE_OBS), base_next: String(BASE_OBS + 1),
         parts: table(['type', 'cost s / m / l', 'motors', 'toughness s / m / l', 'slots', 'what it does'], Object.entries(PARTS).map(([id, p]) => {
           const v = (x: Record<string, number>) => (x.s === Infinity ? 'never breaks' : `${x.s} / ${x.m} / ${x.l}`);
           return [`\`${id}\``, v(p.cost), p.motors, v(p.tough), p.slots.join(', ') || 'none', p.blurb + (p.hit ? ` Its hits do ${p.hit} times the damage.` : '')];

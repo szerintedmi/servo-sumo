@@ -1,4 +1,5 @@
 import type { Outcome } from '../../core/arena.ts';
+import { trained } from '../../core/brains.ts';
 import type { Design } from '../../core/design.ts';
 import { type Fighter, Match } from '../../core/match.ts';
 import { loadPhysics } from '../../core/physics.ts';
@@ -19,7 +20,7 @@ export async function arenaScreen([mineId, foeId]: string[]): Promise<Screen> {
   let closed = false, busy = false, endFight = () => {};
 
   const legal = (r: RobotRecord) => !problems(mj, r.design).length;
-  const canRank = (r: RobotRecord) => !!r.brain && legal(r);
+  const canRank = (r: RobotRecord) => trained(r.brain) && legal(r);
   /** Whom a friendly can be against: any robot here, and those of other players on the leaderboard. */
   const foes = () => all.filter(r => r.id !== me?.id && legal(r));
   /** Another player's robot. Its brain is only fetched for a fight. */
@@ -44,9 +45,9 @@ export async function arenaScreen([mineId, foeId]: string[]): Promise<Screen> {
     if (foe) choice = foe.id;
     const paints = me && foe ? paintPair(me.id, foe.id) : [undefined, undefined], bad = me ? problems(mj, me.design) : [];
     const stopper = !me ? 'Choose your robot.' : bad.length ? `${me.name} is not allowed in the ring: ${bad[0]}` : mode === 'friendly' ? (foe ? null : 'There is no opponent yet.')
-      : !me.brain ? me.outdated ? `The training of ${me.name} is from an older version of the game. Train it again for ranked fights.` : `${me.name} needs training before a ranked fight.`
+      : !trained(me.brain) ? me.outdated ? `The training of ${me.name} is from an older version of the game. Train it again for ranked fights.` : `${me.name} needs training before a ranked fight.`
       : !ranks ? 'The leaderboard cannot be reached, so there are no ranked fights right now. Friendly fights still work.' : null;
-    const label = (r: RobotRecord) => { const x = rated(r); return `${r.name}${x ? ` (${elo(x.elo)})` : ''}${r.brain || r.owner === 'other' ? '' : ', untrained'}`; };
+    const label = (r: RobotRecord) => { const x = rated(r); return `${r.name}${x ? ` (${elo(x.elo)})` : ''}${trained(r.brain) || r.owner === 'other' ? '' : ', untrained'}`; };
     const mineSel = h('select', { 'data-testid': 'mine', onchange: () => { me = own.find(r => r.id === mineSel.value)!; lobby(); } }, own.map(r => h('option', { value: r.id, selected: r.id === me?.id }, label(r))));
     const group = (title: string, o: RobotRecord['owner']) => { const rs = list.filter(r => r.owner === o); return rs.length ? h('optgroup', { label: title }, rs.map(r => h('option', { value: r.id, selected: r.id === choice }, label(r)))) : null; };
     const foeSel = h('select', { 'data-testid': 'foe', onchange: () => { choice = foeSel.value; lobby(); } }, group('House robots', 'house'), group('Your robots', 'me'), group('Other players', 'other'));
@@ -58,7 +59,7 @@ export async function arenaScreen([mineId, foeId]: string[]): Promise<Screen> {
         h('div', { class: 'middle' }, h('p', { class: 'versus' }, 'vs'),
           h('button', { type: 'button', class: 'btn main big', disabled: !!stopper || busy, onclick: () => void start(foe) }, busy ? 'Finding an opponent…' : 'Start the fight'),
           stopper ? h('p', { class: 'note', role: 'status' }, stopper) : h('p', { class: 'quiet' }, mode === 'ranked' ? 'Counts for the leaderboard. Both Elo scores change with the result.' : 'Just for fun. It never touches the leaderboard.'),
-          me && stopper && (bad.length || !me.brain) ? h('a', { class: 'btn', href: `#/${bad.length ? 'build' : 'train'}/${me.id}` }, bad.length ? 'Open the workshop' : `Train ${me.name}`) : null),
+          me && stopper && (bad.length || !trained(me.brain)) ? h('a', { class: 'btn', href: `#/${bad.length ? 'build' : 'train'}/${me.id}` }, bad.length ? 'Open the workshop' : `Train ${me.name}`) : null),
         mode === 'ranked' ? h('div', { class: 'corner' }, h('div', { class: 'unknown' }, h('p', { class: 'versus', 'aria-hidden': 'true' }, '?'), h('h2', {}, 'A rival near your Elo'), h('p', {}, 'The server picks who you meet, from all players and the house, so nobody can choose easy wins.')))
           : h('div', { class: 'corner' }, h('label', { class: 'field' }, 'Opponent', foeSel), foe ? banner(foe, { paint: paints[1], level: 'h2', rated: rated(foe) }) : null)),
       h('p', { class: 'rules' }, rulesText()));

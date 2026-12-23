@@ -41,7 +41,7 @@ for (const i of rank) console.log(`${HOUSE[i].id.padEnd(9)}${String(designStats(
 const times = all.map(m => m.o.time).sort((x, y) => x - y);
 let cycles = 0;
 for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) for (let k = 0; k < N; k++) if (i < j && i < k && pts[i][j] > .55 && pts[j][k] > .55 && pts[k][i] > .55) cycles++;
-console.log(`\n${all.length} fights | draws ${share(o => o.winner === null)} | ring-out ${share(o => o.reason === 'ring-out')} | time ${share(o => o.reason === 'time')} | glitches ${share(o => o.reason === 'glitch')}`
+console.log(`\n${all.length} fights | draws ${share(o => o.winner === null)} | ring-out ${share(o => o.reason === 'ring-out')} | destroyed ${share(o => o.reason === 'destroyed')} | time ${share(o => o.reason === 'time')} | glitches ${share(o => o.reason === 'glitch')}`
   + ` | median ${times[times.length >> 1].toFixed(1)} s | under 2 s ${share(o => o.time < 2)} | rock-paper-scissors loops ${cycles}`
   + ` | parts lost per fight ${(sum(all.map(m => m.o.lost[0] + m.o.lost[1])) / all.length).toFixed(1)} | locked ${pct(sum(all.map(m => m.o.locked)) / all.length)}`
   + ` | best robot's losing matchups ${rank.filter(j => j !== rank[0] && pts[rank[0]][j] < .5).length}`);

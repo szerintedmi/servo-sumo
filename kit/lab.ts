@@ -140,7 +140,8 @@ export class Lab {
     if (HOUSE.some(h => h.id === slug(name))) throw new Problem('A house robot has that name. Choose another.');
     this.idle(name);
     if (a.design && a.like) throw new Problem('Give a design or "like", not both.');
-    const old = existsSync(path) ? this.read(path) : null, from = a.like ? this.find(a.like) : old;
+    // Starting over needs nothing from the old file, which may be from before an update and no longer readable.
+    const old = existsSync(path) && !(a.fresh && (a.design || a.like)) ? this.read(path) : null, from = a.like ? this.find(a.like) : old;
     let made: ReturnType<typeof assemble>;
     try { made = assemble(a, from); } catch (e) { throw new Problem((e as Error).message); }
     const r: Own = { id: this.idAt(path) ?? randomUUID(), name, ...made };

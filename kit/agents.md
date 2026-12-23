@@ -1,6 +1,6 @@
 # Servo Sumo for agents
 
-Servo Sumo is a game of robot wrestling. You build a robot from parts, train its small neural network, and it fights other robots in a ring. First one out loses. Everything is simulated with MuJoCo.
+Servo Sumo is a game of robot wrestling. You build a robot from parts, train its small neural network, and it fights other robots in a ring. First one out of the ring, or wrecked, loses. Everything is simulated with MuJoCo.
 
 There are two ways to play:
 
@@ -51,7 +51,7 @@ A key from your user can also be set as the environment variable `SERVO_SUMO_KEY
 - A robot may cost {{budget}} points and weigh {{maxMass}} kg, with at most {{maxMotors}} motors and {{maxParts}} parts. It needs at least one motor.
 - The ring has a radius of {{ringRadius}} m. A robot whose **core** leaves it loses. Falling over does not matter.
 - After {{shrinkStart}} s the ring shrinks, down to {{shrinkTo}} m at {{timeLimit}} s. Then the robot nearer the centre wins, or it is a draw if they are within {{centreMargin}} m.
-- Hits harder than {{breakForce}} N wear parts down until they break off, with everything attached to them. The core never breaks.
+- Hits harder than {{breakForce}} N wear parts down until they break off, with everything attached to them. The core wears too: that weakens all motors, by up to {{bodyLossPercent}}% of their strength, and once worn down the robot is destroyed and **loses**. If both are destroyed at once it is a draw. Only hits on the core itself count.
 - Robots start facing each other, roughly, at a random angle. The same robots and seed always give the same fight.
 
 ## Parts
@@ -130,6 +130,7 @@ Everything is seen from the robot: x is ahead, y is left. Values are limited to 
 | 21, 22, 23 | gait clock: sin, cos, and sin at double speed |
 | 24, 25, 26, 27 | sin × 11, sin × 12, cos × 11, cos × 12 (the numbers are the indexes above) |
 | 28, 29 | share of motors lost: yours, the opponent's |
+| 30, 31 | how worn the core is, from 0 to 1 when destroyed: yours, the opponent's |
 | {{base}} + 2i | position of motor i: angle, or how far a fist is out (0 to 1), or 0 for wheels and spinners. 3 once it has broken off |
 | {{base_next}} + 2i | its speed: × 0.1 for servos, × 0.5 for fists, × 0.05 for wheels and spinners |
 

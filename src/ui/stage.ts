@@ -6,10 +6,12 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { Arena } from '../core/arena.ts';
 import { CONTROL_DT, RING_HEIGHT } from '../core/rules.ts';
+import { BodyWear } from './bodywear.ts';
 import { Debris, type Moving } from './debris.ts';
 
 export const SKY = '#cfe6e4';
-export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+export const reducedMotion = () => calm.matches;
 
 export function disposeTree(o: Object3D) {
   o.traverse(x => {
@@ -50,7 +52,7 @@ export class RobotMeshes {
   private arena: Arena;
   private m4 = new Matrix4();
   private skins: Skin[] = []; private turn = 0;
-  private debris: Debris[] = []; private breaks: Arena['breaks']; private seen = 0;
+  private debris: Debris[] = []; private bodies: BodyWear | null = null; private breaks: Arena['breaks']; private seen = 0;
   constructor(arena: Arena, paints: [string, string]) {
     this.arena = arena; this.breaks = arena.breaks;
     const T = arena.model.geom_type, S = arena.model.geom_size, names = Array.from({ length: arena.model.ngeom }, (_, g) => arena.geomName(g));
@@ -84,11 +86,12 @@ export class RobotMeshes {
       if (!skin) this.skins.push(skin = { side: i, path, worn: 0, paint: [] });
       mesh.traverse(o => { const m = (o as Mesh).material as MeshStandardMaterial; skin.paint.push({ m, clean: m.color.clone() }); });
     });
+    if (arena.rules.bodyTough !== null && arena.rules.breakForce !== null && arena.motors[1].length) this.group.add((this.bodies = new BodyWear(arena, this.parts.filter(p => p.path === ''))).group);
     this.capture(); this.capture(); this.draw(1);
   }
   /** Reads the newest poses. The arrays are fetched every time because physics memory can move when it grows. */
   capture() {
-    this.fall(CONTROL_DT);
+    for (const d of this.debris) d.move(CONTROL_DT);
     this.wreck();
     const P = this.arena.data.geom_xpos, R = this.arena.data.geom_xmat;
     for (const x of this.parts) {
@@ -99,14 +102,15 @@ export class RobotMeshes {
       this.m4.set(R[r], R[r + 1], R[r + 2], 0, R[r + 3], R[r + 4], R[r + 5], 0, R[r + 6], R[r + 7], R[r + 8], 0, 0, 0, 0, 1);
       x.q1.setFromRotationMatrix(this.m4);
     }
+    this.bodies?.move(CONTROL_DT, reducedMotion());
   }
-  /** Moves what has broken off. `capture` does this too; call it only once the physics has stopped. */
-  fall(dt: number) { for (const d of this.debris) d.move(dt); }
+  /** Moves what has broken off, smokes or drips. `capture` does this too; call it only once the physics has stopped. */
+  fall(dt: number) { for (const d of this.debris) d.move(dt); this.bodies?.move(dt, reducedMotion()); }
   /** Follows the arena's damage: new breaks fly off, worn parts get scuffed, and a reset makes everything whole. */
   private wreck() {
     const { arena, parts, skins } = this;
     if (arena.breaks !== this.breaks || arena.breaks.length < this.seen) {
-      this.breaks = arena.breaks; this.seen = 0; this.debris = [];
+      this.breaks = arena.breaks; this.seen = 0; this.debris = []; this.bodies?.clear();
       for (const p of parts) p.off = false;
       for (const s of skins) this.scuff(s, 0);
     }
@@ -129,8 +133,9 @@ export class RobotMeshes {
   /** Places meshes between the last two captured poses, so 50 Hz physics looks smooth on any screen. */
   draw(alpha: number) {
     for (const x of this.parts) { x.mesh.position.lerpVectors(x.p0, x.p1, alpha); x.mesh.quaternion.slerpQuaternions(x.q0, x.q1, alpha); }
+    this.bodies?.draw((1 - alpha) * CONTROL_DT);
   }
-  dispose() { disposeTree(this.group); }
+  dispose() { this.bodies?.dispose(); disposeTree(this.group); }
 }
 
 const plain = (color: string, roughness = .6, metalness = 0) => new MeshStandardMaterial({ color, roughness, metalness });

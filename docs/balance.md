@@ -10,15 +10,36 @@ The aim: simple rules, many kinds of robots, and no part that everyone must have
 | Lift | Getting underneath | Shovel, Tosser, Centaur, Beetle |
 | Break | Knocking parts off | Knocker, Boxer, Whirly, Twister, Mantis |
 
-Leaving the ring is the only way to lose. The ring shrinks from 8 s and the robot nearer the centre wins at 20 s, because
-without that 13% of fights were draws.
+A robot loses when it leaves the ring or when its body is worn down (see Breakage). The ring shrinks from 8 s
+and the robot nearer the centre wins at 20 s, because without that 13% of fights were draws.
 
 ## Breakage
 
 A hit counts for the force above 40 newtons, times how long it lasts. A part breaks once that adds up to its toughness.
 
-- **Weapons have a damage bonus (12 to 15 times).** On force alone, shoving legs did more damage than hammers.
-- With these numbers and the same brains, the three weapon robots broke the most, at about one part per fight each.
+- **The body wears the same way** and has a toughness by size, but never comes off. The more it is worn, the weaker all
+  motors get, down to 80%. Once worn down, the robot is destroyed and loses. Hits on other parts don't hurt it.
+- **Weapons have a damage bonus** (hammer 15 times, fist 12, spinner 9). On force alone, shoving legs did more damage than
+  hammers. The spinner had 12 too, until Twister won 53% of its fights by wrecking its rival.
+- **Wheels, legs and spine segments are four times as tough as they were.** Robots lost a part they move with in about 42%
+  of their fights and won under 30% of those. Now it is 18%. Losing one still mostly loses the fight.
+- **The body is a little less than twice as tough as first tried** (50, 60 and 70 by size, after 28, 35 and 42). At first
+  36% of the fights between newly trained robots ended in destruction, and some robots did little else.
+
+With earlier brains, the stronger spinner and the second body trial (56, 70, 84), fights between newly trained robots went like this:
+
+| Toughness of wheels, legs and spines | Lost a part they move with | Ended in destruction |
+|---|---:|---:|
+| as before | 46% | 20% |
+| twice | 34% | 19% |
+| three times | 27% | 21% |
+| four times | 23% | 20% |
+| five times | 19% | 20% |
+
+**Training for lost parts was tried and kept out.** Practice with damage and mixed-in movement drills made robots with a part
+missing move far better, at 10 to 12 cm/s instead of 4, but they won no more fights. Separate brains for whole and damaged
+robots won fewer. A bigger brain (32, 32) was only tried on movement, for 200 rounds: 15 cm/s against 19 for the standard one,
+both still improving. It has not been tested in full training or for longer.
 
 ## Room for parts
 
@@ -48,65 +69,72 @@ Overlapping never won fights: builds with overlaps won 37% and builds without 38
 The best of the first random builds won 94% and lost to nobody. Its secret is weight behind the drive wheels, which gives
 them grip while a low nose does the pushing. Lighter armour, less grip or no wedge did not stop it. Robots trained against it
 while its brain stood still seemed to beat it, but lost again once it could learn too. What helped was adding it and other
-strong builds to the league: Tank and Twister now beat it.
+strong builds to the league: Mantis, Twister and Tank now beat it.
 
 **Never judge a counter against a rival that isn't learning.**
 
 ## Where it stands
 
-House robots, 2,720 fights. The original twelve cost 81 to 104 points and are the easier rivals.
+House robots, trained from nothing under these rules, 5,440 fights. The original twelve cost 81 to 104 points and are the
+easier rivals. "Wrecks" is the share of all its fights that a robot wins by destroying the rival's body, "crippled" the share
+in which it loses a part it moves with.
 
-| Robot | Wins | Robot | Wins |
-|---|---:|---|---:|
-| Bully | 88% | Whirly | 42% |
-| Tank | 84% | Boxer | 42% |
-| Twister | 83% | Shovel | 39% |
-| Mantis | 75% | Dozer | 37% |
-| Beetle | 74% | Tosser | 36% |
-| Brick | 50% | Zippy | 29% |
-| Spider | 45% | Noodle | 27% |
-| Knocker | 44% | Centaur | 13% |
-| Crab | 43% | | |
+| Robot | Wins | Wrecks | Crippled | Robot | Wins | Wrecks | Crippled |
+|---|---:|---:|---:|---|---:|---:|---:|
+| Mantis | 91% | 39% | 3% | Shovel | 42% | 0% | 16% |
+| Tank | 81% | 0% | 9% | Spider | 41% | 0% | 43% |
+| Twister | 80% | 41% | 3% | Boxer | 36% | 1% | 17% |
+| Bully | 76% | 2% | 3% | Whirly | 34% | 1% | 22% |
+| Knocker | 61% | 40% | 25% | Tosser | 30% | 0% | 21% |
+| Brick | 59% | 0% | 19% | Dozer | 28% | 0% | 23% |
+| Crab | 53% | 0% | 36% | Centaur | 27% | 2% | 27% |
+| Beetle | 51% | 0% | 13% | Noodle | 12% | 0% | 17% |
+| Zippy | 48% | 24% | 6% | | | | |
 
 Among the leaders (row beats column):
 
-| | Bully | Tank | Twister | Mantis |
+| | Mantis | Tank | Twister | Bully |
 |---|---:|---:|---:|---:|
-| Bully | - | 15% | 35% | 80% |
-| Tank | 85% | - | 25% | 45% |
-| Twister | 65% | 75% | - | 60% |
-| Mantis | 20% | 55% | 40% | - |
+| Mantis | - | 65% | 80% | 90% |
+| Tank | 35% | - | 38% | 100% |
+| Twister | 20% | 62% | - | 80% |
+| Bully | 10% | 0% | 20% | - |
 
-These matchups are 20 fights each and shift from one training round to the next.
+These matchups are 40 fights each and shift from one training round to the next.
 
-Random builds, 108 with equal training, against the house robots. They average 31%, and the best won 83%:
+Random builds, 176 with equal training, against the house robots. They average 25%, and the best won 76%.
+This was measured before the spinner's bonus went from 12 to 9, and not again since:
 
 | Part | Win rate with it | In the best quarter |
 |---|---:|---:|
-| Spinner | 35% | 48% |
-| Armour | 34% | 59% |
-| Wheel | 32% | 78% |
-| Fist | 32% | 26% |
-| Hammer | 31% | 33% |
-| Wedge | 30% | 30% |
-| Leg | 30% | 52% |
-| Frame | 29% | 56% |
-| Spine segment | 29% | 37% |
-| Skid | 28% | 59% |
-| Flipper | 27% | 22% |
+| Spinner | 31% | 50% |
+| Armour | 30% | 70% |
+| Fist | 27% | 34% |
+| Wheel | 26% | 68% |
+| Hammer | 26% | 27% |
+| Wedge | 26% | 39% |
+| Leg | 24% | 52% |
+| Skid | 24% | 75% |
+| Frame | 23% | 48% |
+| Spine segment | 22% | 23% |
+| Flipper | 20% | 20% |
 
 | Target | Result | |
 |---|---|---|
-| Any one tool in at most 50% of the best quarter | 48% (spinner) | met, barely |
-| Best house robot loses to at least two others | two | met |
-| At least 85% ring-outs | 98% | met |
-| Few fights under 2 seconds | 10% | met |
-| Best house robot wins at most 70% | 88% | missed: it meets cheaper robots |
-| Every part wins 40 to 60% on average | none | missed: the field got stronger; parts are within 8 points of each other |
-| 0.5 to 2 parts lost per fight | 2.1 | missed, barely |
-| Three ways of moving in the ten best builds | two | missed; the two sets before had three |
-| Under 10% of the time locked together | 11% | missed, barely |
-| Every wheeled robot reverses at least 5% of the time | six of thirteen | missed |
+| A part to move with lost in at most 20% of a robot's fights | 18% | met |
+| 0.5 to 2 parts lost per fight | 1.4 | met |
+| 15 to 30% of fights end in destruction, most by ring-out | 18%, and 81% ring-outs | met |
+| No robot wrecks its rival in more than 45% of its fights | 41% (Twister) | met |
+| Under 3% draws, under 5% decided by time | 0.3% and 1% | met |
+| Few fights under 2 seconds | 8% | met |
+| Break robots win 35 to 65% as a group | 60% | met |
+| Every house robot wins 15 to 85% | Mantis 91%, Noodle 12% | missed |
+| Best house robot loses to at least two others | none | missed |
+| Any one tool in at most 50% of the best quarter | 50% (spinner, before the change) | met, at the limit |
+| Every part wins 40 to 60% on average | none | missed: the field is stronger than random builds; parts are within 11 points of each other |
+| Three ways of moving in the ten best builds | three | met |
+| Under 10% of the time locked together | 13% | missed |
+| Every wheeled robot reverses at least 5% of the time | four of thirteen | missed |
 
 ## Learning
 
@@ -120,6 +148,11 @@ Random builds, 108 with equal training, against the house robots. They average 3
 
 ## Watch next
 
-- Spinners: 30%, 52% and 48% of the best quarter in the last three sets. Raise their price first if they pass 50% again.
-- Centaur is weak, and the hammer has not helped it.
+- **Wrecking can grow with training.** With the stronger spinner, five more league rounds took Twister from wrecking its rival
+  in 41% of its fights to 53%. With the weaker one, six more rounds left it at 41%.
+- Mantis beats every other house robot. It carries two spinners and a fist.
+- Spinners: 52%, 48% and 50% of the best quarter in the last three sets, all with the stronger bonus. Raise their price first
+  if they pass 50% again.
+- Spider and Crab still lose legs in 43% and 36% of their fights.
+- Noodle is weak.
 - Flippers are still the weakest tool.

@@ -22,7 +22,7 @@ const FOOT = 'friction="1.5 .01 .001"', BELLY = 'friction="1.1 .01 .001"', SLICK
  */
 export function robotXml(d: Design, side: 'a' | 'b'): RobotXml {
   const col = side === 'a' ? 'contype="1" conaffinity="6"' : 'contype="2" conaffinity="5"';
-  const motors: Motor[] = [], geoms: string[] = [];
+  const motors: Motor[] = [], geoms = [`${side}||body`];
   const acts: string[] = [];
 
   const servo = (path: string, name: string, lo: number, hi: number, torque: number, kp: number, beat?: [number, number]) => {

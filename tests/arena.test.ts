@@ -39,7 +39,7 @@ function fighter(id: string, seed: number): Fighter {
 }
 
 describe('arena', () => {
-  it('spawns every house robot on the floor, upright while idle for 1 s', () => {
+  it('spawns every built-in robot on the floor, upright while idle for 1 s', () => {
     for (const { id, design: d } of HOUSE) {
       const a = arena(d, { kind: 'none' });
       a.reset(1);

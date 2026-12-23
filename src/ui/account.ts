@@ -1,5 +1,6 @@
 import { store } from '../store/index.ts';
 import { cleanName, NAME_MAX } from '../store/transfer.ts';
+import { connectAgent } from './agent.ts';
 import { ask, fill, h, message, toast } from './dom.ts';
 import { type Me, online, type ProviderId } from './online.ts';
 import { go } from './screen.ts';
@@ -95,6 +96,7 @@ export async function drawAccount() {
   fill(slot, button, popMenu('account-menu', button,
     h('p', { class: 'menu-head' }, h('b', {}, name), h('small', {}, guest ? 'Guest' : `Signed in with ${p.linked.map(x => PROVIDER[x]).join(' and ')}`)),
     guest && me.providers.length ? h('button', { type: 'button', onclick: () => void signIn() }, 'Sign in to keep your robots') : null,
+    h('button', { type: 'button', onclick: () => void connectAgent() }, 'Connect your agent'),
     h('a', { href: '#/account' }, 'Account settings'),
     // A guest who signs out could never come back.
     guest ? null : h('button', { type: 'button', onclick: () => void signOut() }, 'Sign out')));

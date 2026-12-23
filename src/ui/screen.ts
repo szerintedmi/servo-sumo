@@ -3,6 +3,8 @@ export interface Screen {
   el: HTMLElement;
   title: string;
   nav?: 'garage' | 'arena' | 'leaderboard';
+  /** The address to show instead of the one that led here. */
+  address?: string;
   dispose?(): void;
   /** Unsaved work: resolves false to stay on this page. */
   canLeave?(): Promise<boolean>;

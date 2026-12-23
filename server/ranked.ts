@@ -19,6 +19,12 @@ const DAY = 86_400_000;
 /** How far off a first rating may be, and how much new training may change one. */
 const SPREAD = 300, RETRAINED = 150;
 
+/** How far a rating is on its way to being settled, from 0 to just under 1. What is known grows with 1 / margin². */
+function progress({ margin, matches }: { margin: number; matches: number }): number {
+  const known = (m: number) => 1 / m ** 2 - 1 / SPREAD ** 2;
+  return matches ? Math.min(.99, Math.max(matches / RATING.most, known(margin) / known(RATING.margin))) : 0;
+}
+
 interface Row { id: string; player_id: string | null; name: string; version_id: string; elo: number; wins: number; losses: number; draws: number; matches: number; margin: number; settled: number; ready: number; retired: number }
 /** Fights between the current versions of two robots. `tries` counts glitches too. */
 interface Met { a: string; b: string; tries: number; n: number; score: number }
@@ -35,7 +41,7 @@ export class Ranked {
   onChange = () => {};
   constructor(private db: Database, private physics: Pick<Physics, 'fight' | 'weigh'>, readonly game: string) {}
 
-  /** Puts the house robots in place, and checks every robot again if the game has changed. */
+  /** Puts the built-in robots in place, and checks every robot again if the game has changed. */
   async open(house: Record<string, { brain?: unknown; elo?: unknown }>) {
     for (const h of HOUSE) {
       const f = house[h.id], b = f?.brain, old = this.db.query('SELECT version_id FROM robots WHERE id = ?').get(h.id) as { version_id: string } | null;
@@ -136,6 +142,22 @@ export class Ranked {
     return this.db.query(`SELECT a.id AS a, b.id AS b, count(*) AS tries, sum(f.reason != 'glitch') AS n, sum(CASE WHEN f.reason = 'glitch' THEN 0 WHEN f.winner IS NULL THEN .5 ELSE 1 - f.winner END) AS score
       FROM robots a CROSS JOIN fights f ON f.a_version = a.version_id JOIN robots b ON b.id = f.b_robot AND b.version_id = f.b_version
       WHERE f.game = ? AND ${on('a')} AND ${on('b')} GROUP BY a.id, b.id`).all(this.game, ...also, ...also) as Met[];
+  }
+  /**
+   * How everyone on the leaderboard did against each other, for the current versions only. `pairs` holds places in `ids` and
+   * then a's wins, draws and losses; a pair comes once. Kept this short because there can be thousands. `robot`: only its pairs.
+   */
+  matchups(robot: string | null = null): { ids: string[]; names: string[]; pairs: [number, number, number, number, number][] } {
+    const rows = this.db.query(`SELECT a.id AS a, b.id AS b, a.name AS an, b.name AS bn, sum(f.winner IS 0) AS won, sum(f.winner IS NULL) AS drawn, sum(f.winner IS 1) AS lost
+      FROM robots a CROSS JOIN fights f ON f.a_version = a.version_id JOIN robots b ON b.id = f.b_robot AND b.version_id = f.b_version
+      WHERE f.game = ? AND f.reason != 'glitch' AND a.ready = 1 AND a.retired = 0 AND b.ready = 1 AND b.retired = 0 ${robot === null ? '' : 'AND ? IN (a.id, b.id)'} GROUP BY a.id, b.id`).all(this.game, ...(robot === null ? [] : [robot])) as { a: string; b: string; an: string; bn: string; won: number; drawn: number; lost: number }[];
+    const at = new Map<string, number>(), names: string[] = [], pairs = new Map<string, [number, number, number, number, number]>();
+    const place = (id: string, name: string) => { if (!at.has(id)) { at.set(id, at.size); names.push(name); } return at.get(id)!; };
+    for (const r of rows) {
+      const a = place(r.a, r.an), b = place(r.b, r.bn), turned = pairs.get(`${b} ${a}`);
+      if (turned) { turned[2] += r.lost; turned[3] += r.drawn; turned[4] += r.won; } else pairs.set(`${a} ${b}`, [a, b, r.won, r.drawn, r.lost]);
+    }
+    return { ids: [...at.keys()], names, pairs: [...pairs.values()] };
   }
   /** Fits all ratings to the results, which it returns. `also`: robots off the leaderboard to include. */
   private rerate(also: string[] = []): Met[] {
@@ -246,7 +268,7 @@ export class Ranked {
     FROM robots r JOIN versions v ON v.id = r.version_id LEFT JOIN players p ON p.id = r.player_id`;
   private view(r: Record<string, unknown>, viewer: string | null) {
     const { player_id, version_id: _, player, design, ready, retired, settled, source, ...rest } = r, mine = player_id !== null && player_id === viewer;
-    return { ...rest as { id: string; name: string; elo: number; margin: number; wins: number; losses: number; draws: number; matches: number }, settled: !!settled, active: !!ready && !retired, owner: player_id === null ? 'house' : mine ? 'me' : 'other', player: player as string | null, source: mine ? source as string | null : null, design: JSON.parse(design as string) };
+    return { ...rest as { id: string; name: string; elo: number; margin: number; wins: number; losses: number; draws: number; matches: number }, settled: !!settled, progress: settled ? 1 : progress(rest as { margin: number; matches: number }), active: !!ready && !retired, owner: player_id === null ? 'house' : mine ? 'me' : 'other', player: player as string | null, source: mine ? source as string | null : null, design: JSON.parse(design as string) };
   }
   /** All of a player's robots, those off the leaderboard last. */
   mine(player: string) { return (this.db.query(`${Ranked.ROBOT} WHERE r.player_id = ? ORDER BY r.retired, r.created_at`).all(player) as Record<string, unknown>[]).map(r => this.view(r, player)); }
@@ -254,6 +276,17 @@ export class Ranked {
     const list = this.db.query(`${Ranked.ROBOT} WHERE r.retired = 0 AND r.ready = 1 ORDER BY r.elo DESC LIMIT 100`).all() as Record<string, unknown>[];
     const place = places(list as unknown as { elo: number; margin: number; settled: boolean }[]);
     return list.map((r, i) => ({ ...this.view(r, viewer), rank: place[i], form: this.form(r.version_id as string) }));
+  }
+  /** One robot on the leaderboard, however far down, and all it has met. `place`: by Elo alone, which it has before its rank. */
+  profile(id: string, viewer: string | null) {
+    const one = (where: string, ...p: string[]) => this.db.query(`${Ranked.ROBOT} WHERE r.retired = 0 AND r.ready = 1 AND ${where}`).all(...p) as Record<string, unknown>[], [r] = one('r.id = ?', id);
+    if (!r) return null;
+    const field = this.db.query('SELECT id, elo, margin, settled FROM robots WHERE retired = 0 AND ready = 1 ORDER BY elo DESC').all() as { id: string; elo: number; margin: number; settled: boolean }[], at = field.findIndex(x => x.id === id);
+    const { ids, pairs } = this.matchups(id), met = new Map(pairs.map(([a, b, won, drawn, lost]) => (ids[a] === id ? [ids[b], { won, drawn, lost }] : [ids[a], { won: lost, drawn, lost: won }])));
+    return {
+      robot: { ...this.view(r, viewer), rank: places(field)[at], form: this.form(r.version_id as string) }, place: at + 1, of: field.length,
+      rivals: one(`r.id IN (${[...met].map(() => '?').join()})`, ...met.keys()).map(x => ({ ...this.view(x, viewer), ...met.get(x.id as string)! })),
+    };
   }
   /** A version's latest results under the current game, oldest first. */
   private form(id: string): ('win' | 'loss' | 'draw')[] {

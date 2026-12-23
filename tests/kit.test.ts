@@ -21,7 +21,7 @@ describe('the garage', () => {
     expect(heavy.problems.join()).toMatch(/budget/);
     await expect(lab.train({ name: 'Rich' })).rejects.toThrow(/may not fight/);
     await expect(lab.build({ name: 'Odd', design: { root: { type: 'core', size: 'm', slots: { front: { type: 'laser', size: 'm' } } } } })).rejects.toThrow('"laser"');
-    await expect(lab.build({ name: 'Dozer', design: car() })).rejects.toThrow(/house robot/);
+    await expect(lab.build({ name: 'Dozer', design: car() })).rejects.toThrow(/built-in robot/);
   });
   it('keeps training through a rebuild, and starts over when asked', async () => {
     await lab.build({ name: 'Al', like: 'zippy' });

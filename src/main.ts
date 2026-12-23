@@ -7,12 +7,15 @@ import { arenaScreen } from './ui/screens/arena.ts';
 import { connectScreen } from './ui/screens/connect.ts';
 import { garageScreen } from './ui/screens/garage.ts';
 import { leaderboardScreen } from './ui/screens/leaderboard.ts';
+import { robotScreen } from './ui/screens/robot.ts';
 import { replayScreen } from './ui/screens/replay.ts';
 import { runScreen } from './ui/screens/run.ts';
 import { trainingScreen } from './ui/screens/training.ts';
 import { workshopScreen } from './ui/screens/workshop.ts';
+import { icon, type IconName } from './ui/icons.ts';
+import { startTips } from './ui/tip.ts';
 
-const ROUTES: Record<string, Mount> = { garage: garageScreen, build: workshopScreen, train: trainingScreen, arena: arenaScreen, leaderboard: leaderboardScreen, replay: replayScreen, account: accountScreen, connect: connectScreen, run: runScreen };
+const ROUTES: Record<string, Mount> = { garage: garageScreen, build: workshopScreen, train: trainingScreen, arena: arenaScreen, leaderboard: leaderboardScreen, replay: replayScreen, account: accountScreen, connect: connectScreen, run: runScreen, robot: robotScreen };
 const main = document.getElementById('main')!;
 let current: Screen | null = null, shown = '', turn = 0, asking = false, first = true;
 
@@ -49,6 +52,8 @@ async function route(again = false) {
   }
   if (mine !== turn) { next.dispose?.(); return; }
   current = next;
+  // Not if the player is already on the way to another page.
+  if (next.address && (location.hash || '#/garage') === target) { history.replaceState(null, '', next.address); shown = next.address; }
   document.title = `${next.title} | Servo Sumo`;
   for (const a of document.querySelectorAll<HTMLAnchorElement>('[data-nav]')) {
     if (a.dataset.nav === next.nav) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
@@ -67,5 +72,7 @@ addEventListener('account', () => { if (!current?.dirty?.()) void route(true); }
 addEventListener('account-stale', () => void syncAccount());
 addEventListener('focus', () => void syncAccount());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void syncAccount(); });
+for (const a of document.querySelectorAll<HTMLAnchorElement>('[data-nav]')) a.prepend(icon(({ garage: 'garage', arena: 'fight', leaderboard: 'trophy' } as Record<string, IconName>)[a.dataset.nav!]));
+startTips();
 void route();
 void drawAccount();

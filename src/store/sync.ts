@@ -82,12 +82,13 @@ export class SyncedStore implements RobotStore {
     return r?.deleted ? undefined : r;
   }
 
-  async create(r: Pick<RobotRecord, 'name' | 'design' | 'brain'>, owner?: string | null): Promise<RobotRecord> {
+  async create(r: Pick<RobotRecord, 'name' | 'design' | 'brain'> & { id?: string }, owner?: string | null): Promise<RobotRecord> {
     return this.local.alone(async () => {
       const now = Date.now();
       await this.sync();
       if (owner !== undefined && owner !== (this.local.owner?.id ?? null)) throw foreign();
-      const rec: Saved = { id: crypto.randomUUID(), owner: 'me', name: r.name, design: structuredClone(r.design), brain: structuredClone(r.brain), createdAt: now, updatedAt: now, player: this.local.owner?.id ?? null, rev: null, dirty: true };
+      if (r.id && await this.own(r.id, undefined)) throw new Error('This robot is already in your garage.');
+      const rec: Saved = { id: r.id ?? crypto.randomUUID(), owner: 'me', name: r.name, design: structuredClone(r.design), brain: structuredClone(r.brain), createdAt: now, updatedAt: now, player: this.local.owner?.id ?? null, rev: null, dirty: true };
       await this.local.put(rec);
       return this.show(await this.push(rec).catch(() => rec));
     });

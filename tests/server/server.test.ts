@@ -536,7 +536,7 @@ describe('agents at /mcp', () => {
   test('an agent builds, trains on the player\'s computer, practises and fights', async () => {
     const v = await guest(), { access_token: key } = await connect(v);
     expect(await tool(key, 'build', { name: 'Iron Ann', like: one.id })).toMatchObject({ name: 'Iron Ann', problems: [] });
-    expect((await tool(key, 'build', { name: one.name, like: one.id })).error).toMatch(/house robot/);
+    expect((await tool(key, 'build', { name: one.name, like: one.id })).error).toMatch(/built-in robot/);
     const had = (await tool(key, 'robot', { name: 'iron ann' })).rounds_trained as number, t = await tool(key, 'train', { name: 'Iron Ann', rounds: 6, against: [one.id] });
     expect(t).toMatchObject({ state: 'waiting for a computer', robot: 'Iron Ann', of: 6 });
     const code = t.open.split('/').at(-1) as string;
@@ -771,7 +771,7 @@ describe('agents at /mcp', () => {
     const { access_token: key } = await connect(await guest());
     await tool(key, 'build', { name: 'Bot', like: one.id });
     const [f] = await tool(key, 'fight', { name: 'Bot' }), { garage: [own] } = await tool(key, 'robots');
-    // The first opponent is always a house robot, whose id is a word.
+    // The first opponent is always a built-in robot, whose id is a word.
     for (const [name, result] of [[f.opponent_id, 'loss'], ['Bot', 'win'], [own.id, 'win'], [own.ranked_id, 'win']]) expect(await tool(key, 'fights', { name })).toMatchObject([{ fight: f.fight, result }]);
     expect((await tool(key, 'fights', { name: 'nobody' })).error).toMatch(/no "nobody"/);
   });
@@ -789,7 +789,7 @@ describe('agents at /mcp', () => {
 describe('background fights', () => {
   const retrained = (by: number) => ({ ...file(), brain: { ...file().brain, theta: file().brain.theta.map((x: number) => x + by) } });
   const row = (id: string) => db.query('SELECT * FROM robots WHERE id = ?').get(id) as any;
-  /** Robots as strong as their place among the house robots, with luck. */
+  /** Robots as strong as their place among the built-in robots, with luck. */
   function lifelike() {
     let s = 1; const random = () => (s = s * 48271 % 2147483647) / 2147483647, strength = new Map(HOUSE.map((h, i) => [JSON.stringify(h.design), 700 + i * 40]));
     ranked['physics'] = { weigh: async () => 3, fight: async ([a, b]) => ({ ...result, winner: random() < 1 / (1 + 10 ** ((strength.get(JSON.stringify(b.design))! - strength.get(JSON.stringify(a.design))!) / 400)) ? 0 : 1 }) };
@@ -819,6 +819,39 @@ describe('background fights', () => {
     expect(quiet).toHaveLength(20);
     expect(quiet.some(f => own.includes(f.a_robot) && own.includes(f.b_robot))).toBe(false);
     for (const h of trained) expect(row(h.id).matches).toBeGreaterThan(0);
+  });
+  test('add up to what every robot did against each other, also while a rating settles', async () => {
+    lifelike();
+    const v = await guest(); await fight(v);
+    for (let i = 0; i < 60; i++) await ranked.rate();
+    const { ids, pairs } = (await v.json('GET', '/api/matchups')).body as { ids: string[]; pairs: number[][] }, board = (await v.json('GET', '/api/board')).body as any[];
+    expect(new Set(pairs.map(([a, b]) => [a, b].sort().join())).size).toBe(pairs.length);
+    for (const r of board) {
+      const sum = [0, 0, 0];
+      for (const [a, b, won, drawn, lost] of pairs) { const own = ids[a] === r.id ? [won, drawn, lost] : ids[b] === r.id ? [lost, drawn, won] : [0, 0, 0]; own.forEach((n, i) => { sum[i] += n; }); }
+      expect(sum).toEqual([r.wins, r.draws, r.losses]);
+      expect(r.progress).toBeGreaterThan(0); expect(r.progress).toBeLessThan(1);
+    }
+    await v.json('DELETE', `/api/robots/${(await mine(v))[0].id}`);
+    expect((await v.json('GET', '/api/matchups')).body.ids).not.toContain((await mine(v))[0].id);
+    await settle();
+    for (const r of (await v.json('GET', '/api/board')).body) expect(r.progress).toBe(1);
+  }, 30_000);
+  test('show on a robot\'s own page, also far below the listed hundred', async () => {
+    const v = await guest(); await fight(v);
+    for (let i = 0; i < 20; i++) await ranked.rate();
+    const [me] = await mine(v);
+    for (let i = 0; i < 100; i++) db.query(`INSERT INTO robots SELECT 'x${i}' AS id, ${Object.keys(row(one.id)).filter(k => k !== 'id').map(k => (k === 'elo' ? '3000' : k)).join()} FROM robots WHERE id = ?`).run(one.id);
+    expect((await v.json('GET', '/api/board')).body.map((r: any) => r.id)).not.toContain(me.id);
+    const { status, body } = await v.json('GET', `/api/profile/${me.id}`), sum = (k: string) => body.rivals.reduce((n: number, r: any) => n + r[k], 0);
+    expect(status).toBe(200);
+    expect(body.robot).toMatchObject({ id: me.id, owner: 'me', source: 'r1', rank: null });
+    expect(body.of).toBe(HOUSE.filter(h => row(h.id)?.ready).length + 101); expect(body.place).toBeGreaterThan(100);
+    expect([sum('won'), sum('drawn'), sum('lost')]).toEqual([body.robot.wins, body.robot.draws, body.robot.losses]);
+    expect(body.rivals[0].name).toBeTruthy();
+    expect((await (await guest('Bo')).json('GET', `/api/profile/${me.id}`)).body.robot).toMatchObject({ owner: 'other', source: null });
+    await v.json('DELETE', `/api/robots/${me.id}`);
+    expect((await v.json('GET', `/api/profile/${me.id}`)).status).toBe(404);
   });
   test('stay out of everyone\'s recent fights and the player\'s daily limit, but show up for the robot', async () => {
     const v = await guest(), { id } = (await fight(v)).body.match, [me] = await mine(v);

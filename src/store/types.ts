@@ -44,12 +44,13 @@ export type RobotPatch = Partial<Pick<RobotRecord, 'name' | 'design' | 'brain'>>
 /** The robot was changed or deleted by an agent or in another window meanwhile, or is being trained by an agent. Nothing was saved. `owner`: whose garage it is in. */
 export class Elsewhere extends Error { owner: string | null; constructor(message: string, owner: string | null) { super(message); this.owner = owner; } }
 
-/** The player's garage, and the house robots. Fights and ratings live on the server: see `ui/online.ts`. */
+/** The player's garage, and the built-in robots. Fights and ratings live on the server: see `ui/online.ts`. */
 export interface RobotStore {
   robots(): Promise<RobotRecord[]>;
   robot(id: string): Promise<RobotRecord | null>;
   /** `owner`: whose garage it is meant for, null for nobody's yet. Refuses if someone else is playing by now. */
-  create(r: Pick<RobotRecord, 'name' | 'design' | 'brain'>, owner?: string | null): Promise<RobotRecord>;
+  /** `id`: to bring in a robot that already has one, such as an entry on the leaderboard made elsewhere. */
+  create(r: Pick<RobotRecord, 'name' | 'design' | 'brain'> & { id?: string }, owner?: string | null): Promise<RobotRecord>;
   /** Changes only the given fields. `was`: what the change was made from. Throws `Elsewhere` if the robot is no longer like that. */
   update(id: string, patch: RobotPatch, was?: Pick<RobotRecord, 'design' | 'brain' | 'player'>): Promise<RobotRecord>;
   /** `was`: what the player saw when they chose to delete it. Throws `Elsewhere` if it is no longer like that. */

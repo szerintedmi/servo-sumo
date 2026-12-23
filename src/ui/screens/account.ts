@@ -40,7 +40,7 @@ export async function accountScreen([step]: string[]): Promise<Screen> {
   async function drawApps() {
     const list = await online.apps();
     fill(apps, list.length ? h('ul', { class: 'my-robots' }, list.map(a => h('li', {}, h('div', { class: 'who' }, h('span', {}, a.name, h('small', {}, `${['localhost', '127.0.0.1', '[::1]'].includes(a.host) ? 'On a computer' : a.host}, since ${new Date(a.since).toLocaleDateString()}.`))),
-      h('button', { type: 'button', class: 'btn small', 'aria-label': `Disconnect ${a.name}`, onclick: () => void disconnect(a) }, 'Disconnect')))) : h('p', { class: 'quiet' }, 'None. "Connect an agent" on the leaderboard page shows how.'));
+      h('button', { type: 'button', class: 'btn small', 'aria-label': `Disconnect ${a.name}`, onclick: () => void disconnect(a) }, 'Disconnect')))) : h('p', { class: 'quiet' }, 'None. "Connect your agent" in the garage shows how.'));
   }
   async function disconnect(a: { id: string; name: string }) {
     try { await online.disconnect(a.id, p!.id); await drawApps(); toast(`${a.name} is disconnected.`); } catch (e) { toast(message(e), true); }

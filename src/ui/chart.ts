@@ -5,7 +5,7 @@ const NS = 'http://www.w3.org/2000/svg';
 const svg = (tag: string, attrs: Record<string, string | number>) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
 const LESSON: Record<Drill, string> = { move: 'Move', push: 'Push', spar: 'Spar' };
 /** Left and right space around the plot. The timeline slider in style.css uses the same numbers. */
-const H = 170, L = 38, R = 11, B = 22, TOP = 20;
+const H = 130, L = 38, R = 11, B = 22, TOP = 20;
 
 interface Point { round: number; score: number; avg: number; drill: Drill; lesson: number }
 

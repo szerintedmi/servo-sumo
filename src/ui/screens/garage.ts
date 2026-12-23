@@ -1,3 +1,4 @@
+import { trained } from '../../core/brains.ts';
 import type { Design } from '../../core/design.ts';
 import { loadPhysics } from '../../core/physics.ts';
 import { type RobotRecord, store } from '../../store/index.ts';
@@ -80,7 +81,7 @@ export async function garageScreen([task, from]: string[] = []): Promise<Screen>
     const menu = popMenu(`more-${r.id}`, more, rated?.active ? h('a', { href: results(rated.id) }, 'Results') : null, item('Rename', () => rename(r)), item('Duplicate', () => duplicate(r)), item('Export', () => save(r)), r.training ? null : item('Delete', () => remove(r), 'danger'));
     return banner(r, {
       rated, results: rated?.active ? results(rated.id) : undefined, note: r.training ? `Your agent is training it: round ${r.training.round} of ${r.training.of}. Until that ends it can't be changed here.` : r.held ? `Its latest state is only in this browser. ${r.held}` : bad.length ? `Can't fight yet: ${bad[0]}` : r.outdated ? untrainedNote(r) : null,
-      body: [h('div', { class: 'row way' }, r.training ? [h('button', { type: 'button', class: 'btn', 'aria-label': `Stop training ${r.name}`, onclick: () => void stop(r) }, 'Stop training'), h('a', { class: 'btn', href: `#/arena/${r.id}`, 'aria-label': `Fight ${r.name}` }, 'Fight')] : steps(r, { built: !bad.length, trained: !!r.brain, ranked: !!rated?.active }), more), menu],
+      body: [h('div', { class: 'row way' }, r.training ? [h('button', { type: 'button', class: 'btn', 'aria-label': `Stop training ${r.name}`, onclick: () => void stop(r) }, 'Stop training'), h('a', { class: 'btn', href: `#/arena/${r.id}`, 'aria-label': `Fight ${r.name}` }, 'Fight')] : steps(r, { built: !bad.length, trained: trained(r.brain), ranked: !!rated?.active }), more), menu],
     });
   }
 

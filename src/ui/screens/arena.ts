@@ -1,4 +1,5 @@
 import type { Outcome } from '../../core/arena.ts';
+import { trained } from '../../core/brains.ts';
 import type { Design } from '../../core/design.ts';
 import { type Fighter, Match } from '../../core/match.ts';
 import { loadPhysics } from '../../core/physics.ts';
@@ -23,7 +24,7 @@ export async function arenaScreen([mineId, foeId]: string[]): Promise<Screen> {
   let closed = false, busy = false, endFight = () => {};
 
   const legal = (r: RobotRecord) => !problems(mj, r.design).length;
-  const canRank = (r: RobotRecord) => !!r.brain && legal(r);
+  const canRank = (r: RobotRecord) => trained(r.brain) && legal(r);
   /** Whom a friendly can be against: any robot here, and those of other players on the leaderboard. */
   const foes = () => all.filter(r => r.id !== me?.id && legal(r));
   /** Another player's robot. Its brain is only fetched for a fight. */
@@ -54,9 +55,9 @@ export async function arenaScreen([mineId, foeId]: string[]): Promise<Screen> {
     if (foe) choice = foe.id;
     const paints = me && foe ? paintPair(me.id, foe.id) : [undefined, undefined], bad = me ? problems(mj, me.design) : [];
     const stopper = !me ? 'Choose your robot.' : bad.length ? `${me.name} is not allowed in the ring: ${bad[0]}` : mode === 'friendly' ? (foe ? null : 'There is no opponent yet.')
-      : !me.brain ? me.outdated ? `The training of ${me.name} is from an older version of the game. Train it again for ranked fights.` : `${me.name} needs training before a ranked fight.`
+      : !trained(me.brain) ? me.outdated ? `The training of ${me.name} is from an older version of the game. Train it again for ranked fights.` : `${me.name} needs training before a ranked fight.`
       : !ranks ? 'The leaderboard cannot be reached, so there are no ranked fights right now. Friendly fights still work.' : null;
-    const note = (id: string) => { const r = all.find(x => x.id === id)!, x = rated(r); return x ? elo(x.elo) : r.brain || r.owner === 'other' ? 'Unranked' : 'Untrained'; };
+    const note = (id: string) => { const r = all.find(x => x.id === id)!, x = rated(r); return x ? elo(x.elo) : trained(r.brain) || r.owner === 'other' ? 'Unranked' : 'Untrained'; };
     const swap = (label: string, name: string, groups: Parameters<typeof pickRobot>[1], now: string, then: (id: string) => void) => h('button', { type: 'button', class: 'btn small', 'data-swap': name, onclick: async () => {
       const id = await pickRobot(label, groups.map(g => ({ ...g, note })), now);
       if (id && !closed) { then(id); lobby(); }
@@ -66,11 +67,11 @@ export async function arenaScreen([mineId, foeId]: string[]): Promise<Screen> {
     const foeBtn = list.length > 1 ? swap('Change opponent', 'foe', [by('Built-in robots', 'house'), by('Your robots', 'me'), by('On the leaderboard', 'other')], choice, id => { choice = id; }) : null;
     const focus = (document.activeElement as HTMLElement | null)?.dataset.swap, wasMode = document.activeElement instanceof HTMLInputElement && root.contains(document.activeElement);
     const kinds = segmented('Kind of fight', [{ value: 'ranked', label: 'Ranked' }, { value: 'friendly', label: 'Friendly' }], mode, v => { mode = v; lobby(); }, 'hide-legend');
-    fill(root, me ? robotHeader(me, 'arena', { built: !bad.length, trained: !!me.brain }, kinds).el : h('div', { class: 'page-head' }, h('h1', {}, 'Arena'), kinds),
+    fill(root, me ? robotHeader(me, 'arena', { built: !bad.length, trained: trained(me.brain) }, kinds).el : h('div', { class: 'page-head' }, h('h1', {}, 'Arena'), kinds),
       h('div', { class: 'faceoff' },
         h('div', { class: 'corner' }, me ? banner(me, { paint: paints[0], level: 'h2', rated: rated(me) }) : null, mineBtn),
         h('div', { class: 'middle' }, h('p', { class: 'versus' }, 'vs'),
-          me && stopper && (bad.length || !me.brain) ? h('a', { class: 'btn main big', href: `#/${bad.length ? 'build' : 'train'}/${encodeURIComponent(me.id)}` }, icon(bad.length ? 'build' : 'train'), bad.length ? 'Fix it first' : 'Train it first') : null,
+          me && stopper && (bad.length || !trained(me.brain)) ? h('a', { class: 'btn main big', href: `#/${bad.length ? 'build' : 'train'}/${encodeURIComponent(me.id)}` }, icon(bad.length ? 'build' : 'train'), bad.length ? 'Fix it first' : 'Train it first') : null,
           h('button', { type: 'button', class: `btn big ${stopper ? '' : 'main'}`, disabled: !!stopper || busy, onclick: () => void start(foe) }, icon('fight'), busy ? 'Finding an opponent…' : 'Start the fight'),
           stopper ? h('p', { class: 'note', role: 'status' }, stopper) : mode === 'friendly' ? h('p', { class: 'quiet' }, 'Friendly fights don\'t affect your rating.') : null),
         mode === 'ranked' ? h('div', { class: 'corner' }, h('div', { class: 'unknown' }, h('p', { class: 'versus', 'aria-hidden': 'true' }, '?'), h('h2', {}, 'An opponent with a similar rating'), info('How opponents are picked', 'The server picks from all players and the built-in robots, so nobody can choose easy wins.')))

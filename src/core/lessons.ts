@@ -33,7 +33,7 @@ export async function teach(pool: ScorePool, c: Course, on: Teacher): Promise<vo
       round += skip;
       if (!n) continue;
       await pool.setJob({ design: c.design, motorIds: work.motors, net: work.net, drill, sparring: drill === 'spar' ? c.sparring : [] });
-      t = new Trainer(pool, work, Math.floor(Math.random() * 2 ** 31), { ...DRILL_ES[drill], ...c.options });
+      t = new Trainer(pool, work, Math.floor(Math.random() * 2 ** 31), { ...DRILL_ES[drill], ...c.options, ...(drill === 'spar' && { rivals: c.sparring.length }) });
       kept = 0;
       let average: number | null = null;
       while (!on.stopped() && t.generation < n) {

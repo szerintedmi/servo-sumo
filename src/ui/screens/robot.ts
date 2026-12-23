@@ -33,7 +33,8 @@ export async function robotScreen([id]: string[]): Promise<Screen> {
   }
   function draw() {
     const news = JSON.stringify([now, fights.map(f => f.id)]);
-    if (news === shown) return;
+    // An open menu would close, so that waits for the next news.
+    if (news === shown || card.querySelector('.menu:popover-open')) return;
     shown = news;
     // Redrawing would drop keyboard focus, so put it back on the same link.
     const at = el.contains(document.activeElement) ? document.activeElement!.getAttribute('href') : null;

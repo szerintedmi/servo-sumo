@@ -465,3 +465,73 @@ test('an over-budget robot can be kept but not trained or fought', async ({ page
   await page.getByRole('link', { name: 'Fight', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Start the fight' })).toBeDisabled();
 });
+
+test('a robot can get a big or a custom brain, and keeps the saved one until the new training is saved', async ({ page }) => {
+  await create(page, 'Thinker', 'zippy');
+  await page.getByRole('link', { name: 'Train', exact: true }).click();
+  const tag = page.getByRole('button', { name: /brain of Thinker/ }), rounds = page.getByTestId('rounds'), over = page.getByRole('button', { name: 'Start over with this brain' });
+  await expect(tag).toHaveText('Standard');
+  await expect(page.getByText(/2,000 rounds or more/)).toBeHidden();
+  await page.getByRole('radio', { name: /^Big/ }).check();
+  await expect(page.getByText(/2,000 rounds or more/)).toBeVisible();
+  // A new brain starts with the basics.
+  await expect(page.getByRole('radio', { name: /^Auto/ })).toBeChecked();
+  await over.click();
+  await page.getByRole('button', { name: 'Keep this brain' }).click();
+  await expect(rounds).toHaveText('50');
+  await expect(page.getByRole('radio', { name: /^Standard/ })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /^Spar/ })).toBeChecked();
+  await expect(page.getByRole('button', { name: 'Continue training' })).toBeVisible();
+  await page.getByRole('radio', { name: /^Big/ }).check();
+  await over.click();
+  await page.getByRole('button', { name: 'Start over', exact: true }).click();
+  await expect.poll(async () => Number(await rounds.textContent()), { timeout: 60_000 }).toBeLessThan(50);
+  await expect.poll(async () => Number(await rounds.textContent()), { timeout: 60_000 }).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Stop training' }).click();
+  await page.getByRole('button', { name: 'Back to the saved brain' }).click();
+  await expect(rounds).toHaveText('50');
+  await expect(page.getByRole('radio', { name: /^Standard/ })).toBeChecked();
+  await expect(page.getByRole('radio', { name: /^Spar/ })).toBeChecked();
+
+  await page.getByRole('radio', { name: /^Custom/ }).check();
+  await page.getByLabel('Layer 1: units').fill('500');
+  await page.getByLabel('Layer 1: units').blur();
+  await expect(page.getByRole('alert').filter({ hasText: 'from 1 to 128' })).toBeVisible();
+  await page.getByLabel('Layer 1: units').fill('128');
+  await page.getByRole('button', { name: 'Add a layer' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'the limit is 10000' })).toBeVisible();
+  await page.getByLabel('Layer 2: units').fill('8');
+  await page.getByRole('radio', { name: /^relu/ }).check();
+  await page.getByLabel(/^Memory/).fill('2');
+  // Straight from the field: leaving it must not swallow the click.
+  await over.click();
+  await page.getByRole('button', { name: 'Start over', exact: true }).click();
+  await expect.poll(async () => { const n = Number(await rounds.textContent()); return n > 0 && n < 50; }, { timeout: 60_000 }).toBe(true);
+  await page.getByRole('button', { name: 'Stop training' }).click();
+  await page.getByRole('button', { name: 'Save training' }).click();
+  await expect(tag).toHaveText('Custom');
+  await page.reload();
+  await expect(page.getByLabel('Layer 2: units')).toHaveValue('8');
+  await page.getByRole('radio', { name: /^Big/ }).check();
+  await page.getByRole('radio', { name: /^Custom/ }).check();
+  await expect(page.getByLabel('Layer 1: units')).toHaveValue('128');
+  await expect(page.getByRole('button', { name: 'Continue training' })).toBeVisible();
+  await toGarage(page);
+  await card(page, 'Thinker').getByRole('button', { name: /^Custom brain/ }).click();
+  await expect(card(page, 'Thinker').locator('.net')).toContainText('128 + 8 units');
+  await expect(card(page, 'Thinker').locator('.net')).toContainText('relu');
+  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: 'Leaderboard', exact: true }).click();
+  await expect(page.getByRole('row', { name: /Dozer/ }).getByRole('button', { name: /brain of Dozer/ })).toHaveText('Standard');
+});
+
+test('the network on the build page follows a saved change of motors', async ({ page }) => {
+  await create(page, 'Shrinker', 'zippy');
+  const weights = async () => { await page.getByRole('button', { name: /brain of Shrinker/ }).click(); const t = await page.locator('.robot-head .net').textContent(); await page.keyboard.press('Escape'); return t; };
+  expect(await weights()).toContain('Weights771');
+  await page.locator('[data-path="left"]').click();
+  await page.getByRole('button', { name: /^Remove/ }).click();
+  await page.getByRole('button', { name: 'Save robot' }).click();
+  await expect(page.getByText(/Saved Shrinker/)).toBeVisible();
+  expect(await weights()).toContain('Weights595');
+});

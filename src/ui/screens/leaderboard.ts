@@ -1,5 +1,6 @@
 import { type Matchups, toughest } from '../../core/matchups.ts';
 import type { MatchRecord } from '../../store/index.ts';
+import { brainTag } from '../brain.ts';
 import { fill, h, message } from '../dom.ts';
 import { icon, type IconName } from '../icons.ts';
 import { online, type RankedRobot } from '../online.ts';
@@ -20,7 +21,7 @@ const whose = (r: RankedRobot) => (r.owner === 'me' ? 'Yours' : r.owner === 'hou
 function table(board: RankedRobot[], met: Matchups): HTMLElement {
   const head = (...kids: Parameters<typeof h>[2][]) => h('th', { scope: 'col' }, kids);
   return h('div', { class: 'scroll', tabindex: 0, role: 'region', 'aria-label': 'Rankings' }, h('table', { class: 'ranks' },
-    h('thead', {}, h('tr', {}, head('Rank'), head('Robot'),
+    h('thead', {}, h('tr', {}, head('Rank'), head('Robot'), head('Brain'),
       head('Elo ', info('About Elo', 'After its first ranked fight, a robot goes on fighting by itself until its Elo is reliable and its rank can be calculated. ± is the typical error. Robots too close to tell apart share a rank. New training starts this again.')),
       head('Record (W–L–D)'), head('Latest ', info('About the circles', CIRCLES)), head('Toughest rival ', info('About toughest rivals', 'The opponent that has taken the most points from it. A loss counts as one point, a draw as half.')), h('td', {}))),
     h('tbody', {}, board.map(r => {
@@ -28,6 +29,7 @@ function table(board: RankedRobot[], met: Matchups): HTMLElement {
       return h('tr', { class: r.owner === 'me' ? 'mine' : '', 'data-robot': r.id },
         h('td', { class: 'rank' }, r.rank ?? [h('span', { 'aria-hidden': 'true' }, '–'), h('span', { class: 'sr' }, 'No rank yet')]),
         h('th', { scope: 'row' }, h('a', { class: 'who', href: page(r) }, picture(r), h('span', {}, h('b', {}, r.name), h('small', {}, whose(r))))),
+        h('td', {}, brainTag(r.name, r.design, r.net)),
         h('td', {}, h('span', { class: 'elo' }, elo(r.elo)), ` ±${Math.round(r.margin)}`, r.settled ? null : settling(r)), h('td', { title: record(r) }, wld(r)), h('td', {}, stars(r)),
         h('td', {}, worst ? h('a', { class: 'who small', href: page(worst), ...tip(`${r.name} against ${worst.name}: ${record({ wins: worst.won, losses: worst.lost, draws: worst.drawn })}`) }, rival ? picture(rival) : null, h('span', {}, worst.name)) : null),
         h('td', {}, r.owner === 'me' ? null : h('a', { class: 'btn small', href: `#/arena//${encodeURIComponent(r.id)}`, 'aria-label': `Friendly fight against ${r.name}`, ...tip('Friendly fight') }, icon('fight'))));

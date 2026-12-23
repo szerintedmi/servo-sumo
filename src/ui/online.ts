@@ -1,6 +1,7 @@
 import type { Design } from '../core/design.ts';
 import type { Fighter } from '../core/match.ts';
 import { matchups, type Results, type Rival } from '../core/matchups.ts';
+import type { Net } from '../core/policy.ts';
 import { exportRobot } from '../store/transfer.ts';
 import type { Remote } from '../store/sync.ts';
 import type { MatchRecord, ReplayData, RobotRecord } from '../store/types.ts';
@@ -19,6 +20,8 @@ export interface OnlineRobot {
   /** On the leaderboard now. */
   active: boolean;
   owner: 'me' | 'house' | 'other'; player: string | null; design: Design;
+  /** The shape of its brain's network, null for the standard one. */
+  net: Net | null;
   /** For the player's own robots: which robot in the garage it is. */
   source: string | null;
 }

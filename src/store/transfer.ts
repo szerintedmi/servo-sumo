@@ -46,6 +46,12 @@ export function netProblem(v: unknown): string | null {
   return null;
 }
 
+/** Why a robot with this many motors can't have such a network, or null if it can. */
+export function netFault(net: unknown, motors: number): string | null {
+  const bad = netProblem(net), n = bad ? 0 : paramCount(motors, net as Net);
+  return bad ?? (n > NET_LIMITS.weights ? `That network has ${n} weights, the limit is ${NET_LIMITS.weights}.` : null);
+}
+
 /** Why a value is not a usable brain, or null if it is. Checks its own consistency, not whether it fits a body. */
 export function brainProblem(v: unknown): string | null {
   if (!isObj(v) || !Array.isArray(v.motors) || !v.motors.every(m => typeof m === 'string') || !Array.isArray(v.theta)) return 'Its training data is damaged.';

@@ -3,6 +3,7 @@ import { ask, fill, h, message, toast } from './dom.ts';
 import { icon, type IconName } from './icons.ts';
 import { type OnlineRobot, standings } from './online.ts';
 import { copyName } from '../store/transfer.ts';
+import { brainTag } from './brain.ts';
 import { portrait } from './portrait.ts';
 import { eloChange, PAINT, paintKey, paintOf, rating, record, resultText } from './robot-info.ts';
 import { tip } from './tip.ts';
@@ -68,7 +69,8 @@ export function banner(r: RobotRecord, opts: { paint?: string; level?: 'h1' | 'h
         opts.rank ? h('div', {}, h('dt', {}, 'Rank'), h('dd', {}, opts.rank)) : null,
         o ? h('div', {}, h('dt', {}, 'Elo'), h('dd', { class: 'elo' }, rating(o))) : null,
         o ? h('div', {}, h('dt', {}, 'Record'), h('dd', { title: record(o) }, opts.results ? h('a', { href: opts.results, 'aria-label': `Results of ${r.name}: ${record(o)}` }, wld(o)) : wld(o))) : null,
-        r.brain ? h('div', {}, h('dt', {}, 'Training'), h('dd', {}, `${r.brain.generations} rounds`)) : null),
+        r.brain ? h('div', {}, h('dt', {}, 'Training'), h('dd', {}, `${r.brain.generations} rounds`)) : null,
+        r.unusable ? null : h('div', {}, h('dt', {}, 'Brain'), h('dd', {}, brainTag(r.name, r.design, r.brain ? r.brain.net : o?.net)))),
       o?.active && !o.settled ? settling(o) : null,
       opts.note ? h('p', { class: 'note' }, opts.note) : null,
       opts.body));
@@ -80,7 +82,9 @@ export function robotHeader(r: RobotRecord, on: Step, way: Omit<Way, 'ranked'>, 
   const set = (w: Partial<Way>) => { fill(slot, steps(r, Object.assign(now, w), on)); };
   set({});
   void standings().then(s => { if (s?.of(r)?.active) set({ ranked: true }); });
-  return { el: h('div', { class: 'robot-head', style: `--paint:${PAINT[paintOf(r.id)]}` }, h('h1', {}, r.name), slot, extra ?? null), way: set };
+  return { el: h('div', { class: 'robot-head', style: `--paint:${PAINT[paintOf(r.id)]}` }, h('h1', {}, r.name), slot,
+    // The arena shows it on the flag below.
+    on === 'arena' ? null : h('div', { class: 'brain-fact' }, 'Brain: ', brainTag(r.name, r.design, r.brain?.net)), extra ?? null), way: set };
 }
 
 /** Pictures of robots to choose one from. `value`: the id chosen at first. */

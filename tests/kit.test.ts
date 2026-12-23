@@ -28,7 +28,16 @@ describe('the garage', () => {
     expect(await lab.build({ name: 'Al', design: car() })).toMatchObject({ motors: ['left.roll', 'right.roll'] });
     expect((await lab.robot('Al')).rounds_trained).toBeGreaterThan(0);
     await expect(lab.build({ name: 'Al', net: { hidden: [8] } })).rejects.toThrow(/fresh/);
-    expect(await lab.build({ name: 'Al', fresh: true, net: { hidden: [8, 8], memory: 2 } })).toMatchObject({ rounds_trained: 0, net: { hidden: [8, 8], activation: 'tanh', memory: 2 } });
+    expect(await lab.build({ name: 'Al', fresh: true, brain: 'big' })).toMatchObject({ brain: 'big', net: { hidden: [32, 32], activation: 'tanh', memory: 0 } });
+    expect(await lab.build({ name: 'Al', fresh: true, brain: 'standard' })).toMatchObject({ brain: 'standard', net: { hidden: [16] } });
+    expect(lab.mine('Al').brain!.net).toBeUndefined();
+    // Untrained, it may still change its mind.
+    expect(await lab.build({ name: 'Al', brain: 'big' })).toMatchObject({ brain: 'big' });
+    const al = lab.mine('Al'); lab['write'](lab['path']('Al'), { ...al, brain: { ...al.brain!, generations: 9 } });
+    expect(await lab.build({ name: 'Al', brain: 'big' })).toMatchObject({ brain: 'big', rounds_trained: 9 });
+    await expect(lab.build({ name: 'Al', brain: 'standard' })).rejects.toThrow(/fresh/);
+    await expect(lab.build({ name: 'Al', fresh: true, brain: 'big', net: { hidden: [8] } })).rejects.toThrow(/not both/);
+    expect(await lab.build({ name: 'Al', fresh: true, net: { hidden: [8, 8], memory: 2 } })).toMatchObject({ brain: 'custom', rounds_trained: 0, net: { hidden: [8, 8], activation: 'tanh', memory: 2 } });
   });
   it('can build over a robot from an older version of the game', async () => {
     const { file } = await lab.build({ name: 'Al', design: car() }), r = JSON.parse(readFileSync(file!, 'utf8'));

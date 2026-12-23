@@ -1,13 +1,14 @@
 import type { Database } from 'bun:sqlite';
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Outcome } from '../src/core/arena.ts';
+import { trained } from '../src/core/brains.ts';
 import { type Design, validateDesign } from '../src/core/design.ts';
 import { expectedScore, fitRatings, places, START_ELO } from '../src/core/elo.ts';
 import { HOUSE } from '../src/core/house.ts';
 import type { Fighter } from '../src/core/match.ts';
 import { matchups, type Results, toughest } from '../src/core/matchups.ts';
 import { robotXml } from '../src/core/mjcf.ts';
-import { adaptBrain, type Brain } from '../src/core/policy.ts';
+import { adaptBrain, type Brain, type Net } from '../src/core/policy.ts';
 import { RULES } from '../src/core/rules.ts';
 import { brainProblem, importRobot } from '../src/store/transfer.ts';
 import { LIMITS, RATING } from './limits.ts';
@@ -110,7 +111,7 @@ export class Ranked {
   private async check(player: string, source: string, file: string): Promise<Challenger> {
     let r: ReturnType<typeof importRobot>;
     try { r = importRobot(file); } catch (e) { throw new Refused(400, (e as Error).message); }
-    if (!r.brain) throw new Refused(400, 'Train this robot before a ranked fight.');
+    if (!r.brain || !trained(r.brain)) throw new Refused(400, 'Train this robot before a ranked fight.');
     const f: Fighter = { design: r.design, brain: r.brain }, was = this.entry(player, source);
     const same = !!was?.ready && !!this.db.query('SELECT 1 FROM versions WHERE id = ? AND game = ? AND design = ? AND brain = ?').get(was.version_id, this.game, JSON.stringify(f.design), JSON.stringify(f.brain));
     const bad = same ? null : await this.problem(f.design, f.brain);
@@ -294,11 +295,11 @@ export class Ranked {
     return this.replay(id)!;
   }
 
-  private static readonly ROBOT = `SELECT r.id, r.version_id, r.name, r.elo, r.wins, r.losses, r.draws, r.matches, r.margin, r.settled, r.ready, r.retired, r.source, r.player_id, p.name AS player, v.design
+  private static readonly ROBOT = `SELECT r.id, r.version_id, r.name, r.elo, r.wins, r.losses, r.draws, r.matches, r.margin, r.settled, r.ready, r.retired, r.source, r.player_id, p.name AS player, v.design, json_extract(v.brain, '$.net') AS net
     FROM robots r JOIN versions v ON v.id = r.version_id LEFT JOIN players p ON p.id = r.player_id`;
   private view(r: Record<string, unknown>, viewer: string | null) {
-    const { player_id, version_id: _, player, design, ready, retired, settled, source, ...rest } = r, mine = player_id !== null && player_id === viewer;
-    return { ...rest as { id: string; name: string; elo: number; margin: number; wins: number; losses: number; draws: number; matches: number }, settled: !!settled, progress: settled ? 1 : progress(rest as { margin: number; matches: number }), active: !!ready && !retired, owner: player_id === null ? 'house' : mine ? 'me' : 'other', player: player as string | null, source: mine ? source as string | null : null, design: JSON.parse(design as string) };
+    const { player_id, version_id: _, player, design, net, ready, retired, settled, source, ...rest } = r, mine = player_id !== null && player_id === viewer;
+    return { ...rest as { id: string; name: string; elo: number; margin: number; wins: number; losses: number; draws: number; matches: number }, settled: !!settled, progress: settled ? 1 : progress(rest as { margin: number; matches: number }), active: !!ready && !retired, owner: player_id === null ? 'house' : mine ? 'me' : 'other', player: player as string | null, source: mine ? source as string | null : null, design: JSON.parse(design as string), /** null: the standard one. */ net: net === null ? null : JSON.parse(net as string) as Net };
   }
   /** All of a player's robots, those off the leaderboard last. */
   mine(player: string) { return (this.db.query(`${Ranked.ROBOT} WHERE r.player_id = ? ORDER BY r.retired, r.created_at`).all(player) as Record<string, unknown>[]).map(r => this.view(r, player)); }

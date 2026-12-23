@@ -27,7 +27,7 @@ async function round(name: string, drill: Drill, n: number, opt: Partial<EsOptio
     for (let h = todo.shift(); h; h = todo.shift()) {
       const me = field.find(f => f.id === h.id)!, sparring = drill === 'spar' ? [...field.filter(f => f !== me), ...old] : [];
       await pool.setJob({ design: h.design, motorIds: me.brain.motors, drill, sparring, rules });
-      const t = new Trainer(pool, me.brain, rng.int(2 ** 31), opt), log: number[] = [];
+      const t = new Trainer(pool, me.brain, rng.int(2 ** 31), { ...opt, rivals: sparring.length }), log: number[] = [];
       for (let g = 0; g < n; g++) log.push((await t.step()).score);
       const avg = (x: number[]) => (x.reduce((p, c) => p + c, 0) / x.length).toFixed(1);
       learned.set(h.id, t.brain()); note.push(`${h.id} ${avg(log.slice(0, 4))}>${avg(log.slice(-4))}`);

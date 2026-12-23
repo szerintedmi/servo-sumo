@@ -1,4 +1,5 @@
 import { Arena } from '../core/arena.ts';
+import { trained } from '../core/brains.ts';
 import { type Design, type PartNode, PARTS, type PartType, type Size, type SlotName, structureErrors, validateDesign } from '../core/design.ts';
 import { HOUSE } from '../core/house.ts';
 import type { Fighter } from '../core/match.ts';
@@ -76,7 +77,7 @@ export function resultText(m: Pick<MatchRecord, 'winner' | 'reason' | 'time'>, n
 
 /** What to say about a robot that has no usable training, or null if it has some. */
 export function untrainedNote(r: Pick<RobotRecord, 'brain' | 'outdated'>): string | null {
-  if (r.brain) return null;
+  if (trained(r.brain)) return null;
   return r.outdated ? 'Its training is from an older version of the game and no longer fits. Train it again.' : 'Needs training before a ranked fight.';
 }
 

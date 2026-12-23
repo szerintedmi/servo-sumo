@@ -39,10 +39,13 @@ The numbers live in `src/core/rules.ts` and the part costs in `src/core/design.t
 | `scripts/` | Built-in robot training and balance experiments. |
 | `public/house-brains.json` | Trained built-in robots, written by the scripts. |
 
-**Brains** are small networks (16 hidden units, or another shape if trained elsewhere) that act 50 times a second. They get exact positions, not simulated
+**Brains** are small networks that act 50 times a second: standard (16 hidden units), big (32 + 32) or custom, chosen on the training
+page or by an agent (`src/core/brains.ts`). They get exact positions, not simulated
 sensors: own tilt and motion, motor angles, where the opponent is, and how near the edge is. Fights replay exactly from
 their seed in every browser. Engines round `Math.sin`, `tanh` and others differently, so fight code uses `src/core/math.ts` instead
 (a test insists on it), and `bun run check:engines` compares Bun, Node, Chromium, Firefox and WebKit.
+
+**Each round spars with different partners**, dealt like a shuffled deck, so that everyone gets the same number of turns.
 
 **Sparring rewards only the result**, so robots find their own way to fight. The moving and pushing drills give points for
 progress, to get a new robot going.

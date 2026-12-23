@@ -4,9 +4,11 @@ import { type Design, designStats, getNode, hasSlot, mirrorPath, type PartNode, 
 import { slotPose } from '../../core/fit.ts';
 import { loadPhysics } from '../../core/physics.ts';
 import type { Brain } from '../../core/policy.ts';
+import { trained } from '../../core/brains.ts';
 import { RULES } from '../../core/rules.ts';
 import { Elsewhere, store } from '../../store/index.ts';
 import { refitBrain } from '../../store/transfer.ts';
+import { retag } from '../brain.ts';
 import { ask, fill, h, message, segmented, toast } from '../dom.ts';
 import { icon } from '../icons.ts';
 import { heading, partPicture } from '../portrait.ts';
@@ -148,7 +150,7 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
   /** The last save changed the body, and nothing has been trained since. */
   let altered = false;
   const needsTraining = () => altered || changed() || !saved.brain;
-  const head = robotHeader(robot, 'build', { built: false, trained: !!robot.brain }, h('div', { class: 'row' }, undo, save, onward));
+  const head = robotHeader(robot, 'build', { built: false, trained: trained(robot.brain) }, h('div', { class: 'row' }, undo, save, onward));
   /** Pictures of the parts in the robot's colour. They are kept, as the list is redrawn with every choice. */
   const pictures = new Map((Object.keys(PARTS) as PartType[]).filter(t => t !== 'core').map(t => {
     const img = h('img', { alt: '', width: 360, height: 280 });
@@ -213,7 +215,7 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
     save.disabled = !changed();
     onward.disabled = errs.length > 0;
     fill(onward, icon(needsTraining() ? 'train' : 'fight'), changed() ? 'Save and train' : needsTraining() ? 'Go to training' : 'Go to the arena');
-    head.way({ built: !errs.length, trained: !!saved.brain && !altered && !changed() });
+    head.way({ built: !errs.length, trained: trained(saved.brain) && !altered && !changed() });
   }
   async function saveNow(leaving = false) {
     save.disabled = true;
@@ -225,7 +227,7 @@ export async function workshopScreen([id]: string[]): Promise<Screen> {
       if (now && JSON.stringify(now.design) === JSON.stringify(saved.design)) brain = now.brain;
       const note = brain && brainNote(brain);
       saved = await store.update(saved.id, { design, brain: brain && refitBrain(brain, design) }, { design: saved.design, brain, player: saved.player });
-      history = []; altered = true;
+      history = []; altered = true; retag(head.el, saved);
       toast(`Saved ${saved.name}.${note ? ` ${note}` : ''}`);
     } catch (e) {
       try {

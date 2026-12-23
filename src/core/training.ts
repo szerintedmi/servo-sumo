@@ -100,6 +100,8 @@ export function perturb(theta: ArrayLike<number>, sigma: number, c: Candidate): 
 
 export interface Progress { generation: number; score: number; best: number }
 export interface EsOptions { pairs: number; sigma: number; lr: number; episodes: number }
+/** `rivals`: how many sparring partners there are to deal out evenly. Without it chance alone picks them. */
+export type TrainerOptions = EsOptions & { rivals?: number };
 export const DEFAULT_ES: EsOptions = { pairs: 32, sigma: .08, lr: .04, episodes: 3 };
 
 /** What suits each drill, where it differs from the defaults. */
@@ -115,18 +117,40 @@ export class Trainer {
   generation = 0;
   private m: Float32Array; private v: Float32Array;
   private rng: Rng;
-  private pool: ScorePool; private opt: EsOptions; private start: Brain;
-  constructor(pool: ScorePool, brain: Brain, seed: number, opt: Partial<EsOptions> = {}) {
+  private pool: ScorePool; private opt: TrainerOptions; private start: Brain;
+  /** Rivals still to be met before everyone gets another turn. */
+  private deck: number[] = [];
+  constructor(pool: ScorePool, brain: Brain, seed: number, opt: Partial<TrainerOptions> = {}) {
     this.pool = pool; this.start = brain; this.opt = { ...DEFAULT_ES, ...opt };
     this.theta = Float32Array.from(brain.theta); this.bestTheta = this.theta.slice();
     this.m = new Float32Array(this.theta.length); this.v = new Float32Array(this.theta.length);
     this.rng = new Rng(seed);
   }
 
+  /**
+   * Turns episode seeds into ones that bring up rivals like a shuffled deck: all different within a round if there are enough,
+   * and nobody again before the others had their turn. The evaluator picks the rival by the seed's remainder.
+   */
+  private deal(seeds: number[]): number[] {
+    const n = this.opt.rivals ?? 0, hand: number[] = [];
+    if (n < 2) return seeds;
+    return seeds.map(s => {
+      if (hand.length === n) hand.length = 0;
+      if (!this.deck.length) {
+        const all = Array.from({ length: n }, (_, i) => ({ i, k: this.rng.next() })).sort((a, b) => a.k - b.k).map(x => x.i);
+        // Whoever was in this round already comes last.
+        this.deck = [...all.filter(i => !hand.includes(i)), ...all.filter(i => hand.includes(i))];
+      }
+      const i = this.deck.shift()!;
+      hand.push(i);
+      return s - s % n + i;
+    });
+  }
+
   /** One generation. `best` is a running average, so one lucky episode doesn't freeze progress. */
   async step(): Promise<Progress> {
     const { pairs, sigma, lr, episodes } = this.opt, n = this.theta.length;
-    const seed = () => this.rng.int(2 ** 31), seeds = Array.from({ length: pairs }, seed), eps = Array.from({ length: episodes }, seed);
+    const seed = () => this.rng.int(2 ** 31), seeds = Array.from({ length: pairs }, seed), eps = this.deal(Array.from({ length: episodes }, seed));
     const cands: Candidate[] = [...seeds.flatMap(s => [{ seed: s, sign: 1 }, { seed: s, sign: -1 }] as Candidate[]), { seed: null, sign: 1 }];
     const scores = await this.pool.score(this.theta, sigma, cands, eps), centre = scores.pop()!;
     const order = scores.map((_, i) => i).sort((a, b) => scores[a] - scores[b]), rank = new Float32Array(scores.length);

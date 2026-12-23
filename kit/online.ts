@@ -105,7 +105,7 @@ export class Online {
       if ('known' in l) { over(); return { player: l.known, note: 'You were already registered.' }; }
       const wait = new Promise<null>(ok => { timer = setTimeout(ok, fresh && !l.opened ? 0 : this.patience, null); });
       const r = await Promise.race([l.login.done, wait]);
-      if (!r) return { state: 'waiting', open: l.login.url, note: `${l.opened ? 'Your user has to allow it in the browser page that opened.' : 'No browser could be opened.'} Give them this link, which works only on this computer, then call register again to go on waiting. If they are on another computer, they can make a key on the leaderboard page instead.` };
+      if (!r) return { state: 'waiting', open: l.login.url, note: `${l.opened ? 'Your user has to allow it in the browser page that opened.' : 'No browser could be opened.'} Give them this link, which works only on this computer, then call register again to go on waiting. If they are on another computer, they can make a key in the garage on the website instead, under Connect your agent.` };
       over();
       return { player: r.player.name, note: `The key is in ${this.file}.` };
     } catch (e) { over(); throw e; } finally { clearTimeout(timer); }

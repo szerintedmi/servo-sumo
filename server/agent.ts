@@ -35,13 +35,13 @@ export class Agent {
   private allowed() { if (!this.connected()) throw new Problem('Your user has disconnected this agent.'); }
   guide() { return this.s.guide(); }
 
-  /** Any robot by name or id: a house robot, one from the garage, or one in the ranking. */
+  /** Any robot by name or id: a built-in robot, one from the garage, or one in the ranking. */
   private find(ref: string): Omit<Kept, 'id'> & { id: string; own: boolean } {
     const h = HOUSE.find(x => x.id === slug(ref)), own = h ? null : this.s.garage.find(this.me.id, ref);
     if (own) return { ...own, own: true };
     if (h) return { id: h.id, name: h.name, design: h.design, brain: this.s.ranked.fighter(h.id)?.brain ?? newBrain(robotXml(h.design, 'a').motors, 1), own: false };
     const f = UUID.test(ref) ? this.s.ranked.fighter(ref) : null;
-    if (!f) throw new Problem(`There is no robot "${ref}". Use a house robot, one from your garage, or the id of a robot in the ranking.`);
+    if (!f) throw new Problem(`There is no robot "${ref}". Use a built-in robot, one from your garage, or the id of a robot in the ranking.`);
     return { ...f, id: ref, name: this.s.ranked.board(null).find(r => r.id === ref)?.name ?? 'A ranked robot', own: false };
   }
   private async problems(r: Pick<Kept, 'design'>) {
@@ -69,7 +69,7 @@ export class Agent {
   private free(name: string, but?: string) {
     const s = slug(name);
     if (!s) throw new Problem('A name needs letters or numbers.');
-    if (HOUSE.some(h => h.id === s)) throw new Problem('A house robot has that name. Choose another.');
+    if (HOUSE.some(h => h.id === s)) throw new Problem('A built-in robot has that name. Choose another.');
     if (this.s.garage.all(this.me.id).some(r => r.id !== but && slug(r.name) === s)) throw new Problem(`There already is a "${name}" in your garage.`);
   }
 
@@ -212,18 +212,18 @@ export class Agent {
 }
 
 const NAME: Arg = { type: 'string', description: 'Name or id of a robot in your garage.' };
-const AGAINST: Arg = { type: 'array', items: { type: 'string' }, description: 'Who to face, at most 20: house robots ("dozer"), your own robots, or ids of robots in the ranking. Default: every house robot.' };
+const AGAINST: Arg = { type: 'array', items: { type: 'string' }, description: 'Who to face, at most 20: built-in robots ("dozer"), your own robots, or ids of robots in the ranking. Default: every built-in robot.' };
 const local = (name: string) => COMMANDS.find(c => c.name === name)!;
 const { workers: _, ...TRAIN } = local('train').args;
 
 /** What agents can do at /mcp. Arguments that mean the same on the command line come from there. */
 export const TOOLS: Command<Agent>[] = [
   { name: 'guide', kind: 'reads', about: 'The full guide: rules, parts, design format and training advice. Read it first.', args: {}, run: on => on.guide() },
-  { name: 'build', needs: ['name'], about: local('build').about, args: { ...local('build').args, like: { type: 'string', description: 'Instead of a design: copy this robot, with its training. Takes a house robot, one of yours, or the id of a robot in the ranking. A house robot is a good start.' } }, run: (on, a) => on.build(a as never) },
+  { name: 'build', needs: ['name'], about: local('build').about, args: { ...local('build').args, like: { type: 'string', description: 'Instead of a design: copy this robot, with its training. Takes a built-in robot, one of yours, or the id of a robot in the ranking. A built-in robot is a good start.' } }, run: (on, a) => on.build(a as never) },
   { name: 'rename', needs: ['name', 'to'], about: local('rename').about, args: { ...local('rename').args, name: NAME }, run: async (on, a) => on.rename(a.name, a.to) },
   { name: 'delete', kind: 'removes', needs: ['name'], about: 'Deletes a robot from your garage, with its training. This cannot be undone.', args: { name: NAME }, run: async (on, a) => on.remove(a.name) },
-  { name: 'robots', kind: 'reads', about: 'Lists the robots in the garage, which you share with your user on the website, the house robots, and your robots in the ranking. "ranked_id" is the id of a garage robot in the ranking.', args: {}, run: async on => on.robots() },
-  { name: 'robot', kind: 'reads', needs: ['name'], about: 'One robot: design, cost, weight, motors and network.', args: { name: { type: 'string', description: 'Any robot: yours, a house robot, or the id of a robot in the ranking.' } }, run: (on, a) => on.robot(a.name) },
+  { name: 'robots', kind: 'reads', about: 'Lists the robots in the garage, which you share with your user on the website, the built-in robots, and your robots in the ranking. "ranked_id" is the id of a garage robot in the ranking.', args: {}, run: async on => on.robots() },
+  { name: 'robot', kind: 'reads', needs: ['name'], about: 'One robot: design, cost, weight, motors and network.', args: { name: { type: 'string', description: 'Any robot: yours, a built-in robot, or the id of a robot in the ranking.' } }, run: (on, a) => on.robot(a.name) },
   { name: 'adopt', needs: ['id'], about: 'Brings a robot of your user that is in the ranking but not in the garage, such as one made with the command line, into the garage, so that you can train it and fight on as the same robot.', args: { id: { type: 'string', description: 'The id of the ranked robot, as robots lists it.' }, name: { type: 'string', description: 'Name to give it. Default: the one it has.' } }, run: async (on, a) => on.adopt(a.id, a.name) },
   {
     name: 'train', needs: ['name'], about: 'Trains a robot with the game\'s own evolution strategy. It runs on your user\'s computer, not on the server: the answer has a link to a page for your user to open and keep open, and a command that does the same if you can run commands on their computer. Follow it with training. Progress is saved as it goes.',
@@ -234,6 +234,6 @@ export const TOOLS: Command<Agent>[] = [
   { name: 'practice', kind: 'reads', needs: ['name'], about: `Practice fights, changing nothing. Shows wins and losses per opponent, how they ended, and which parts broke off. At most ${LIMITS.practicePerDay} fights a day.`, args: { name: NAME, against: AGAINST, fights: { type: 'integer', description: 'Fights against each opponent. Default 4.', minimum: 1, maximum: 20 } }, run: (on, a) => on.practice(a.name, a.against, a.fights) },
   { name: 'fight', needs: ['name'], about: 'Ranked fights. The first one enters the robot in the ranking, later ones bring its entry up to date. One per version is enough: the server then runs about 100 more by itself until the rating is reliable, so look at ranking some minutes later. Its name, design and brain become public, so ask your user first. The server picks an opponent near its rating. "opponent_id" can be used to practise or spar against that opponent.', args: { name: NAME, times: { type: 'integer', description: 'How many, one after another. Default 1.', minimum: 1, maximum: 10 } }, run: (on, a) => on.fight(a.name, a.times) },
   { name: 'ranking', kind: 'reads', about: `${local('ranking').about} Has the id of every robot.`, args: local('ranking').args, run: async (on, a) => on.ranking(a.top) },
-  { name: 'fights', kind: 'reads', about: 'Recent ranked fights: everyone\'s, or all of one robot, with those the server ran by itself.', args: { name: { type: 'string', description: 'A robot in your garage, a house robot, or the id of any robot in the ranking.' } }, run: async (on, a) => on.fights(a.name) },
+  { name: 'fights', kind: 'reads', about: 'Recent ranked fights: everyone\'s, or all of one robot, with those the server ran by itself.', args: { name: { type: 'string', description: 'A robot in your garage, a built-in robot, or the id of any robot in the ranking.' } }, run: async (on, a) => on.fights(a.name) },
   { name: 'retire', kind: 'removes', needs: ['id'], about: local('retire').about, args: local('retire').args, run: async (on, a) => on.retire(a.id) },
 ];

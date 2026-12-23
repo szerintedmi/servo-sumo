@@ -24,7 +24,7 @@ export function fill(el: Element, ...kids: Child[]) { el.replaceChildren(); add(
 
 let dialogs = 0;
 /** Opens a modal and resolves with the pressed button's value, or '' when dismissed. */
-export function ask(title: string, body: Child, buttons: { value: string; label: string; kind?: 'main' | 'danger' }[], form?: (f: HTMLFormElement) => string | null): Promise<string> {
+export function ask(title: string, body: Child, buttons: { value: string; label: string; kind?: 'main' | 'danger' }[], form?: (f: HTMLFormElement) => string | null, cls = ''): Promise<string> {
   const id = `dlg-${++dialogs}`, err = h('p', { class: 'field-error', role: 'alert' });
   const f = h('form', { method: 'dialog' },
     h('h2', { id }, title), body, err,
@@ -32,7 +32,7 @@ export function ask(title: string, body: Child, buttons: { value: string; label:
       ? h('button', { value: b.value, class: `btn ${b.kind ?? ''}`, type: 'submit' }, b.label)
       // Not a submit button, or pressing Enter in a field would choose it.
       : h('button', { class: 'btn', type: 'button', onclick: () => d.close('') }, b.label)))));
-  const d: HTMLDialogElement = h('dialog', { 'aria-labelledby': id }, f);
+  const d: HTMLDialogElement = h('dialog', { 'aria-labelledby': id, class: cls }, f);
   f.addEventListener('submit', e => {
     const v = ((e as SubmitEvent).submitter as HTMLButtonElement | null)?.value;
     const problem = v ? form?.(f) : null;
@@ -54,10 +54,10 @@ export function toast(text: string, bad = false) {
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** A labelled group of radio buttons drawn as one segmented control. */
-export function segmented<T extends string>(label: string, options: { value: T; label: string; hint?: string; disabled?: boolean }[], value: T, onchange: (v: T) => void, cls = ''): HTMLFieldSetElement {
+export function segmented<T extends string>(label: string, options: { value: T; label: string; hint?: string; icon?: Node; tip?: string; disabled?: boolean }[], value: T, onchange: (v: T) => void, cls = ''): HTMLFieldSetElement {
   const name = `seg-${++dialogs}`;
   return h('fieldset', { class: `seg ${cls}` }, h('legend', {}, label),
-    h('div', {}, options.map(o => h('label', {},
-      h('input', { type: 'radio', name, value: o.value, checked: o.value === value, disabled: o.disabled, onchange: () => onchange(o.value) }),
-      h('span', {}, h('b', {}, o.label), o.hint && h('small', {}, o.hint))))));
+    h('div', {}, options.map(o => h('label', o.tip ? { 'data-tip': o.tip } : {},
+      h('input', { type: 'radio', name, value: o.value, checked: o.value === value, disabled: o.disabled, 'aria-description': o.tip, onchange: () => onchange(o.value) }),
+      h('span', {}, o.icon, h('b', {}, o.label), o.hint && h('small', {}, o.hint))))));
 }

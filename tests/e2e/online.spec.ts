@@ -13,15 +13,18 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(() => { expect(problems).toEqual([]); });
 
-/** A copy of a trained house robot, straight into the arena. */
+/** A copy of a trained built-in robot, straight into the arena. */
 async function own(page: Page, name: string, from = 'dozer') {
-  await page.getByRole('button', { name: 'New robot' }).click();
+  await page.getByRole('button', { name: /^(All designs|New robot)$/ }).click();
   await page.getByLabel('Name').fill(name);
-  await page.getByLabel('Start from').selectOption(from);
+  await page.locator(`.tile input[value="${from}"]`).check();
+  await page.getByLabel('Copy training too').check();
   await page.getByRole('button', { name: 'Create robot' }).click();
   await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible();
   await page.getByRole('link', { name: 'Fight', exact: true }).click();
 }
+/** A robot's line in the ranking. Its name can also be in others' lines, as their toughest rival. */
+const row = (page: Page, name: string) => page.getByRole('row').filter({ has: page.getByRole('rowheader', { name: new RegExp(`^${name}`) }) });
 async function fightAs(page: Page, player: string) {
   await page.getByRole('button', { name: 'Start the fight' }).click();
   await page.getByRole('textbox', { name: 'Player name' }).fill(player);
@@ -39,8 +42,11 @@ test('a guest fights, finds the robot on the leaderboard, and manages the accoun
   await expect(page.getByRole('alert').filter({ hasText: 'Choose a player name.' })).toBeVisible();
   await page.getByRole('button', { name: 'Cancel' }).click();
   await fightAs(page, 'Hana');
-  await page.getByRole('link', { name: 'See the leaderboard' }).click();
-  await expect(page.getByRole('row').filter({ hasText: 'Onna' })).toContainText('Yours');
+  await page.screenshot({ path: 'test-results/first-fight.png' });
+  await page.getByRole('link', { name: 'Track ranking' }).click();
+  await expect(page.getByRole('heading', { name: 'Onna', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Leaderboard', exact: true }).click();
+  await expect(row(page, 'Onna')).toContainText('Yours');
   await page.screenshot({ path: 'test-results/leaderboard.png' });
   await page.getByRole('link', { name: /^Replay Onna against/ }).first().click();
   await page.getByRole('button', { name: 'Skip to the result' }).click();
@@ -55,11 +61,14 @@ test('a guest fights, finds the robot on the leaderboard, and manages the accoun
   await page.getByRole('button', { name: 'Save name' }).click();
   await expect(page.getByRole('button', { name: 'Account: Hanako' })).toBeVisible();
   await page.screenshot({ path: 'test-results/account.png', fullPage: true });
+  await page.locator('.account').getByRole('button', { name: 'Connect your agent' }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Connect your agent' })).toBeVisible();
+  await page.getByRole('button', { name: 'Done' }).click();
   await page.getByRole('button', { name: 'Take Onna off the leaderboard' }).click();
   await expect(page.getByText('Off the leaderboard until its next ranked fight')).toBeVisible();
   await page.getByRole('link', { name: 'Leaderboard', exact: true }).click();
-  await expect(page.getByRole('row').filter({ hasText: 'Dozer' })).toBeVisible();
-  await expect(page.getByRole('row').filter({ hasText: 'Onna' })).toHaveCount(0);
+  await expect(row(page, 'Dozer')).toBeVisible();
+  await expect(row(page, 'Onna')).toHaveCount(0);
 });
 
 test('players meet in friendlies, and can leave without a trace', async ({ page, browser }) => {
@@ -71,7 +80,7 @@ test('players meet in friendlies, and can leave without a trace', async ({ page,
   await other.goto(new URL(page.url()).origin);
   await own(other, 'Visitor');
   await other.getByRole('link', { name: 'Leaderboard', exact: true }).click();
-  await expect(other.getByRole('row').filter({ hasText: 'Leaver' })).toContainText('Sora');
+  await expect(row(other, 'Leaver')).toContainText('Sora');
   await other.getByRole('link', { name: 'Friendly fight against Leaver' }).click();
   await other.getByRole('button', { name: 'Start the fight' }).click();
   await other.getByRole('button', { name: 'Skip to the result' }).click();
@@ -83,8 +92,8 @@ test('players meet in friendlies, and can leave without a trace', async ({ page,
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.getByText('Your account is deleted.')).toBeVisible();
   await other.getByRole('link', { name: 'Leaderboard', exact: true }).click();
-  await expect(other.getByRole('row').filter({ hasText: 'Dozer' })).toBeVisible();
-  await expect(other.getByRole('row').filter({ hasText: 'Leaver' })).toHaveCount(0);
+  await expect(row(other, 'Dozer')).toBeVisible();
+  await expect(row(other, 'Leaver')).toHaveCount(0);
   await expect(other.getByRole('link', { name: /^Replay Leaver/ })).toHaveCount(0);
   await context.close();
 });
@@ -218,10 +227,9 @@ test('allow an agent in the browser', { tag: '@drawn' }, async ({ page, request,
   } finally { kit.kill(); }
 });
 
-test('connect an agent, which then plays under the same name', { tag: '@drawn' }, async ({ page, context, request }) => {
+test('connect your agent, which then plays under the same name', { tag: '@drawn' }, async ({ page, context, request }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.getByRole('link', { name: 'Leaderboard', exact: true }).click();
-  await page.getByRole('button', { name: 'Connect an agent' }).click();
+  await page.getByRole('button', { name: 'Connect your agent' }).click();
   await page.getByRole('button', { name: 'Copy' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Copied' })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(new URL('/mcp', page.url()).href);
@@ -237,7 +245,20 @@ test('connect an agent, which then plays under the same name', { tag: '@drawn' }
   const me = await request.get('/api/me', { headers: { authorization: `Bearer ${key}` } });
   expect((await me.json()).player.name).toBe('Mika');
   await page.getByRole('button', { name: 'Done' }).click();
-  await expect(page.getByRole('button', { name: 'Account: Mika' })).toBeVisible();
+  // Also from the profile menu, on any page.
+  await page.goto('/#/leaderboard');
+  await page.getByRole('button', { name: 'Account: Mika' }).click();
+  await page.locator('#account-menu').getByRole('button', { name: 'Connect your agent' }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: 'Connect your agent' })).toBeVisible();
+  await page.getByRole('button', { name: 'Done' }).click();
+  await page.goto('/#/garage');
+  await own(page, 'Company');
+  await page.goto('/#/garage');
+  await expect(page.locator('.page-head').getByRole('button', { name: 'Connect your agent' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/garage.png' });
+  await page.setViewportSize({ width: 390, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  await page.screenshot({ path: 'test-results/garage-mobile.png' });
 });
 
 test('an agent connects with the address alone, and this page trains for it', async ({ page, request, baseURL }) => {
@@ -315,7 +336,7 @@ test('an agent connects with the address alone, and this page trains for it', as
   // And without a connection it is still there.
   await page.route('**/api/**', r => r.abort());
   await link('Train Iron Ann').click();
-  await expect(page.getByRole('button', { name: 'Start training' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^(Start|Continue) training$/ })).toBeVisible();
   await page.unroute('**/api/**');
   problems.length = 0;
 

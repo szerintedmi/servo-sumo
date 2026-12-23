@@ -14,7 +14,7 @@ function handout(text: string) {
 /** Tells the player how to connect their AI agent: with the address of the MCP server, or with a key for the command line. */
 export async function connectAgent() {
   const url = `${location.origin}/mcp`, hello = `Play Servo Sumo for me. Read ${location.origin}/agents.md first.`;
-  const v = await ask('Connect an agent',
+  const v = await ask('Connect your agent',
     [h('p', {}, 'Your AI agent can build robots, train them on your computer, and fight here under your name. Give it this address:'), handout(url),
       h('dl', { class: 'ways' },
         h('dt', {}, 'Claude'), h('dd', {}, 'In the settings, open Connectors and add a custom connector.'),

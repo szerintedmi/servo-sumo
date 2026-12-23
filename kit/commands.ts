@@ -7,7 +7,7 @@ export type Args = Record<string, any>;
 export interface Command<T = Lab> { name: string; about: string; args: Record<string, Arg>; needs?: string[]; /** Command line only: which arguments may be given without their name. */ plain?: string[]; /** For MCP clients: it changes nothing, or it takes something away. */ kind?: 'reads' | 'removes'; run(on: T, a: Args): Promise<unknown> }
 
 const NAME: Arg = { type: 'string', description: 'Name of a robot in your garage.' };
-const AGAINST: Arg = { type: 'array', items: { type: 'string' }, description: 'Who to face: house robots ("dozer"), your own robots, saved rivals ("rival/some-name") or paths of robot files. Default: every house robot.' };
+const AGAINST: Arg = { type: 'array', items: { type: 'string' }, description: 'Who to face: built-in robots ("dozer"), your own robots, saved rivals ("rival/some-name") or paths of robot files. Default: every built-in robot.' };
 const count = (description: string, minimum: number, maximum: number): Arg => ({ type: 'integer', description, minimum, maximum });
 
 /** Everything the command line can do. It and the guide are made from this list. The MCP server has its own: server/agent.ts. */
@@ -22,7 +22,7 @@ export const COMMANDS: Command[] = [
     args: {
       name: { type: 'string', description: 'Up to 24 characters. An existing name changes that robot.' },
       design: { type: 'object', description: 'The part tree: {"root": {"type": "core", "size": "m", "slots": {...}}}. See the guide.' },
-      like: { type: 'string', description: 'Instead of a design: copy this robot, with its training. A house robot is a good start.' },
+      like: { type: 'string', description: 'Instead of a design: copy this robot, with its training. A built-in robot is a good start.' },
       fresh: { type: 'boolean', description: 'Forget all training and start with an untrained brain.' },
       net: { type: 'object', description: 'With fresh or a new design: another network shape, such as {"hidden": [32, 32], "activation": "tanh", "memory": 0}.' },
     },
@@ -32,8 +32,8 @@ export const COMMANDS: Command[] = [
     name: 'rename', plain: ['name', 'to'], needs: ['name', 'to'], about: 'Gives a robot in your garage another name. It stays the same robot, also in the ranking, which shows the new name after its next fight.',
     args: { name: NAME, to: { type: 'string', description: 'The new name, up to 24 characters.' } }, run: async (lab, a) => lab.rename(a.name, a.to),
   },
-  { name: 'robots', about: 'Lists the robots in your garage, saved rivals, house robots, and your robots in the ranking. A garage robot has an "id" of its own and, once ranked, a "ranked_id", which is the "id" in the ranking list.', args: {}, run: lab => lab.robots() },
-  { name: 'robot', plain: ['name'], needs: ['name'], about: 'One robot: design, motors in brain order, network, and the file it is kept in.', args: { name: { ...NAME, description: 'Any robot: yours, a house robot or a saved rival.' } }, run: (lab, a) => lab.robot(a.name) },
+  { name: 'robots', about: 'Lists the robots in your garage, saved rivals, built-in robots, and your robots in the ranking. A garage robot has an "id" of its own and, once ranked, a "ranked_id", which is the "id" in the ranking list.', args: {}, run: lab => lab.robots() },
+  { name: 'robot', plain: ['name'], needs: ['name'], about: 'One robot: design, motors in brain order, network, and the file it is kept in.', args: { name: { ...NAME, description: 'Any robot: yours, a built-in robot or a saved rival.' } }, run: (lab, a) => lab.robot(a.name) },
   {
     name: 'train', plain: ['name'], needs: ['name'],
     about: 'Trains a robot on this computer with the game\'s own evolution strategy. Progress is saved as it goes.',

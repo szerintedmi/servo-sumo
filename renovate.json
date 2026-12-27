@@ -1,0 +1,35 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Weekly PRs: one for everything minor, one per major. Releases wait 7 days, security fixes don't. Never automerged: merging deploys.",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    "group:allNonMajor"
+  ],
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "minimumReleaseAge": "7 days",
+  "rebaseWhen": "conflicted",
+  "rangeStrategy": "bump",
+  "automerge": false,
+  "vulnerabilityAlerts": {
+    "schedule": [
+      "at any time"
+    ],
+    "minimumReleaseAge": null
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The Trivy image in scan.yml, by tag and digest",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/scan\\.yml$/"
+      ],
+      "matchStrings": [
+        "TRIVY_IMAGE: (?<depName>[a-z0-9./-]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ]
+}

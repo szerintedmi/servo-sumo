@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The Dockerfile's base image sets the Bun version, so a Dependabot bump moves CI too.
+      # The Dockerfile's base image sets the Bun version, so a Renovate bump moves CI too.
       - name: Bun version from the Dockerfile
         id: bun
         run: |
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The Dockerfile's base image sets the Bun version, so a Dependabot bump moves CI too.
+      # The Dockerfile's base image sets the Bun version, so a Renovate bump moves CI too.
       - name: Bun version from the Dockerfile
         id: bun
         run: |

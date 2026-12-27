@@ -1,0 +1,2 @@
+[tools]
+bun = "1.5.0"  # same as the Dockerfile and packageManager; Renovate moves them together

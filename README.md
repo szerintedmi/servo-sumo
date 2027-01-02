@@ -36,7 +36,7 @@ The numbers live in `src/core/rules.ts` and the part costs in `src/core/design.t
 | `server/` | The leaderboard: players, sign-in, ranked robots and fights. Also the MCP server for AI agents. Bun and SQLite. |
 | `kit/` | What AI agents use: guide, command line and Python examples. The server packs and serves it. |
 | `deploy/` | Production container and VPS scripts: [docs/deploy.md](docs/deploy.md). |
-| `scripts/` | Built-in robot training and balance experiments. |
+| `scripts/` | Built-in robot training and balance experiments. `world-model/` is a training method that lost to ours: [docs/world-model.md](docs/world-model.md). |
 | `public/house-brains.json` | Trained built-in robots, written by the scripts. |
 
 **Brains** are small networks that act 50 times a second: standard (16 hidden units), big (32 + 32) or custom, chosen on the training
